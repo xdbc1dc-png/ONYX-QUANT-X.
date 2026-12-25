@@ -29,6 +29,15 @@ class CoreTests(unittest.TestCase):
     def test_ensemble_conflict(self):
         s=ensemble({"a":Signal("a","buy",.9,"",1),"b":Signal("b","sell",.9,"",1)})
         self.assertEqual(s.side,"flat")
+    def test_correlated_trend_signals_are_one_vote(self):
+        s=ensemble({
+            "momentum":Signal("momentum","buy",.9,"",1),
+            "breakout":Signal("breakout","buy",.9,"",1),
+            "volatility":Signal("volatility_expansion","buy",.9,"",1),
+        })
+        self.assertEqual(s.side,"flat")
+    def test_signal_rejects_non_finite_score(self):
+        with self.assertRaises(ValueError): Signal("test","buy",float("nan"),"",1)
     def test_risk_caps_and_kill_switch(self):
         x=size_position(100,50000,1000)
         self.assertTrue(x["allowed"]); self.assertLessEqual(x["notional"],10)

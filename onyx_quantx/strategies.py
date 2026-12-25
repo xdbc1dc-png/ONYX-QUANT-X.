@@ -1,5 +1,6 @@
 """Six explainable research signals. Scores are heuristic strengths, never probabilities."""
 from dataclasses import dataclass
+import math
 from .indicators import enrich
 
 @dataclass(frozen=True)
@@ -11,7 +12,20 @@ class Signal:
     stop_distance: float
     def __post_init__(self):
         if self.side not in {"buy","sell","flat"}: raise ValueError("invalid side")
-        if not 0 <= self.score <= 1: raise ValueError("score must be in [0,1]")
+        if (
+            isinstance(self.score, bool)
+            or not isinstance(self.score, (int, float))
+            or not math.isfinite(self.score)
+            or not 0 <= self.score <= 1
+        ):
+            raise ValueError("score must be finite and in [0,1]")
+        if (
+            isinstance(self.stop_distance, bool)
+            or not isinstance(self.stop_distance, (int, float))
+            or not math.isfinite(self.stop_distance)
+            or self.stop_distance < 0
+        ):
+            raise ValueError("stop distance must be finite and nonnegative")
 
 def _flat(name, reason, atr=0): return Signal(name,"flat",0,reason,float(atr) if atr==atr else 0)
 
@@ -112,35 +126,63 @@ def arbitrage_diagnostic(buy_ask, sell_bid, buy_fee, sell_fee, buy_slippage, sel
             "execution_verified":False,"warning":"diagnostic only; depth, latency, transfer/hedge and legging are not verified"}
 
 def ensemble(parts, min_agreement=2, threshold=.20):
-    directional = [
-        signal for signal in parts.values()
-        if signal.side in {"buy", "sell"}
-    ]
+    if (
+        isinstance(min_agreement, bool)
+        or not isinstance(min_agreement, int)
+        or min_agreement < 1
+    ):
+        raise ValueError("min_agreement must be a positive integer")
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+        or not 0 <= threshold <= 1
+    ):
+        raise ValueError("threshold must be finite and in [0,1]")
 
-    if len(directional) < min_agreement:
-        return Signal(
-            "ensemble", "flat", 0,
-            "insufficient directional agreement", 0
+    correlated_trend = {
+        "momentum", "breakout", "volatility_expansion", "multi_timeframe"
+    }
+    groups = {}
+    signal_groups = {}
+    for name, signal in parts.items():
+        if signal.side not in {"buy", "sell"}:
+            continue
+        group = "trend" if signal.strategy in correlated_trend else signal.strategy
+        signal_groups[name] = group
+        groups.setdefault(group, []).append(
+            signal.score * (1 if signal.side == "buy" else -1)
         )
 
-    signed = [
-        signal.score * (1 if signal.side == "buy" else -1)
-        for signal in directional
-    ]
-    average = sum(signed) / len(signed)
+    if len(groups) < min_agreement:
+        return Signal(
+            "ensemble", "flat", 0,
+            "insufficient independent directional agreement", 0
+        )
 
-    if abs(average) < threshold:
+    # Average correlated votes inside each family before combining families.
+    independent_votes = [sum(votes) / len(votes) for votes in groups.values()]
+    average = sum(independent_votes) / len(independent_votes)
+
+    if average == 0 or abs(average) < threshold:
         return Signal(
             "ensemble", "flat", abs(average),
             "strategy conflict or weak consensus", 0
         )
 
     side = "buy" if average > 0 else "sell"
+    direction = 1 if side == "buy" else -1
+    supporting_groups = {
+        group for group, votes in groups.items()
+        if (sum(votes) / len(votes)) * direction > 0
+    }
 
     aligned_stops = [
         signal.stop_distance
-        for signal in directional
-        if signal.side == side and signal.stop_distance > 0
+        for name, signal in parts.items()
+        if signal.side == side
+        and signal.stop_distance > 0
+        and signal_groups.get(name) in supporting_groups
     ]
 
     if not aligned_stops:

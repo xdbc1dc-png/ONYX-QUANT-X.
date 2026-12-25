@@ -23,6 +23,43 @@ def _finite_positive(value, name):
         raise ValueError(f"{name} must be finite and positive")
 
 
+def validate_risk_limits(limits):
+    if not isinstance(limits, RiskLimits):
+        raise ValueError("limits must be RiskLimits")
+    fields = {
+        "risk_per_trade": limits.risk_per_trade,
+        "max_position_pct": limits.max_position_pct,
+        "max_total_exposure_pct": limits.max_total_exposure_pct,
+        "max_daily_loss_pct": limits.max_daily_loss_pct,
+        "max_drawdown_pct": limits.max_drawdown_pct,
+        "fee_rate": limits.fee_rate,
+        "slippage_rate": limits.slippage_rate,
+        "min_notional": limits.min_notional,
+    }
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        for value in fields.values()
+    ):
+        raise ValueError("all risk limits must be finite numbers")
+    if not 0 < limits.risk_per_trade <= .02:
+        raise ValueError("invalid risk_per_trade")
+    if not 0 < limits.max_position_pct <= 1:
+        raise ValueError("invalid max_position_pct")
+    if not 0 < limits.max_total_exposure_pct <= 1:
+        raise ValueError("invalid max_total_exposure_pct")
+    if not 0 < limits.max_daily_loss_pct < 1:
+        raise ValueError("invalid max_daily_loss_pct")
+    if not 0 < limits.max_drawdown_pct < 1:
+        raise ValueError("invalid max_drawdown_pct")
+    if not 0 <= limits.fee_rate < 1 or not 0 <= limits.slippage_rate < 1:
+        raise ValueError("invalid execution costs")
+    if limits.min_notional <= 0:
+        raise ValueError("invalid minimum notional")
+    return limits
+
+
 def size_position(
     equity,
     price,
@@ -39,41 +76,23 @@ def size_position(
     _finite_positive(price, "price")
     _finite_positive(stop_distance, "stop distance")
 
-    fields = (
-        limits.risk_per_trade,
-        limits.max_position_pct,
-        limits.max_total_exposure_pct,
-        limits.max_daily_loss_pct,
-        limits.max_drawdown_pct,
-        limits.fee_rate,
-        limits.slippage_rate,
-        limits.min_notional,
-    )
-    if any(not math.isfinite(float(v)) for v in fields):
-        raise ValueError("all risk limits must be finite")
+    validate_risk_limits(limits)
 
-    if not 0 < limits.risk_per_trade <= .02:
-        raise ValueError("invalid risk_per_trade")
-    if not 0 < limits.max_position_pct <= 1:
-        raise ValueError("invalid max_position_pct")
-    if not 0 < limits.max_total_exposure_pct <= 1:
-        raise ValueError("invalid max_total_exposure_pct")
-    if not 0 < limits.max_daily_loss_pct < 1:
-        raise ValueError("invalid max_daily_loss_pct")
-    if not 0 < limits.max_drawdown_pct < 1:
-        raise ValueError("invalid max_drawdown_pct")
-    if not 0 <= limits.fee_rate < 1 or not 0 <= limits.slippage_rate < 1:
-        raise ValueError("invalid execution costs")
-    if limits.min_notional <= 0:
-        raise ValueError("invalid minimum notional")
-
-    if (not math.isfinite(float(current_exposure))
-            or current_exposure < 0):
+    if (
+        isinstance(current_exposure, bool)
+        or not isinstance(current_exposure, (int, float))
+        or not math.isfinite(current_exposure)
+        or current_exposure < 0
+    ):
         raise ValueError("current exposure must be finite and nonnegative")
 
     if available_cash is not None:
-        if (not math.isfinite(float(available_cash))
-                or available_cash < 0):
+        if (
+            isinstance(available_cash, bool)
+            or not isinstance(available_cash, (int, float))
+            or not math.isfinite(available_cash)
+            or available_cash < 0
+        ):
             raise ValueError("available cash must be finite and nonnegative")
 
     if day_start_equity is not None:

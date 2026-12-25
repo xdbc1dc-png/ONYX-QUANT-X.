@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onyx-quantx"
+version = "0.5.1"
+description = "Paper-only quantitative crypto market research and backtesting"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["onyx_quantx*"]
+
+[tool.setuptools.data-files]
+web = ["web/index.html"]
