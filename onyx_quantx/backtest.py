@@ -160,6 +160,7 @@ def backtest(
     limits=RiskLimits(),
     target_r=2.0,
     periods_per_year=365 * 24 * 60,
+    warmup_history=None,
 ):
     """Run a single-position spot-style simulation without same-bar leakage.
 
@@ -184,7 +185,24 @@ def backtest(
     equity_curve = [cash]
     total_fees = 0.0
     total_slippage = 0.0
-    first_signal = signal_fn(data.iloc[:1].copy())
+    warmup = None
+    if warmup_history is not None:
+        warmup = validate_ohlcv(warmup_history).copy()
+        if list(warmup.columns) != list(data.columns):
+            raise ValueError("warmup and test candles must have matching columns")
+        if warmup.index[-1] >= data.index[0]:
+            raise ValueError("warmup candles must precede test candles")
+
+    def signal_history(test_end):
+        test_history = data.iloc[:test_end].copy()
+        if warmup is None:
+            return test_history
+        return pd.concat([warmup, test_history])
+
+    # A walk-forward signal at the training boundary is eligible at the first
+    # test candle's open; without warmup, preserve the single-series behavior.
+    first_history = warmup.copy() if warmup is not None else data.iloc[:1].copy()
+    first_signal = signal_fn(first_history)
     if first_signal is not None:
         pending = BacktestSignal(
             first_signal.side,
@@ -234,7 +252,8 @@ def backtest(
         })
         position = None
 
-    for index in range(1, len(data)):
+    first_test_index = 0 if warmup is not None else 1
+    for index in range(first_test_index, len(data)):
         candle = data.iloc[index]
         if pending is not None and position is None:
             reference = float(candle.open)
@@ -282,7 +301,7 @@ def backtest(
 
         equity_curve.append(marked_equity(float(candle.close)))
         if position is None and index < len(data) - 1:
-            signal = signal_fn(data.iloc[:index + 1].copy())
+            signal = signal_fn(signal_history(index + 1))
             if signal is not None:
                 pending = BacktestSignal(
                     signal.side,
@@ -376,6 +395,7 @@ def walk_forward(
             limits=limits,
             target_r=target_r,
             periods_per_year=periods_per_year,
+            warmup_history=train,
         )
         metrics = result["metrics"]
         folds.append({

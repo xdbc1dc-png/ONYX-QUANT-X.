@@ -65,8 +65,10 @@ one candle, and closes a remaining position at the end of the input.
 The report includes net profit/return, benchmark return, win rate, profit
 factor, expectancy, average win/loss, maximum drawdown, Sharpe/Sortino,
 trade count and fee/slippage totals. `walk_forward` fits a supplied strategy
-factory on expanding prior-only training windows, evaluates disjoint future
-folds and compounds between them. `parameter_sensitivity` reports every
+factory on expanding prior-only training windows, provides each test fold with
+its legitimate preceding feature history, evaluates disjoint future folds and
+compounds between them. A signal formed at the training boundary can fill only
+at the first test candle's open. `parameter_sensitivity` reports every
 provided parameter set without selecting a presumed winner. These tools do
 not themselves constitute independent market validation or evidence of
 profitability; no strategy is represented as profitable.
@@ -83,12 +85,17 @@ review on pull requests and CodeQL analysis.
   position key is a symbol, not an exchange-symbol pair. A coordinated
   multi-exchange allocator and venue-aware position identity are not yet
   implemented.
-- There is no automated historical-data downloader, walk-forward runner,
-  parameter sensitivity study or independent out-of-sample strategy evidence.
+- There is no automated historical-data downloader or independent
+  out-of-sample strategy evidence; backtest utilities require caller-supplied
+  historical candles and reproducible callbacks.
 - The paper simulator does not model partial fills, queue priority, market
   impact, funding, borrow costs or exchange-specific precision/minimums.
-- The dashboard is local-first; it does not authenticate users or serve
-  production account details through GitHub Pages.
+- Live credential management, authenticated exchange sessions, a live
+  execution gateway, persisted exchange order lifecycle and reconciliation
+  are not implemented. Live trading is unavailable and must remain disabled.
+- The dashboard is local-first; remote requests require a bearer token and it
+  is not deployed through GitHub Pages or intended to serve production account
+  details publicly.
 - The VPS deployment is documented as an operator-approved manual procedure;
   this repository does not contain VPS credentials or deploy automatically.
 

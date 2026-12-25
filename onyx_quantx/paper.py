@@ -289,6 +289,18 @@ class PaperBroker:
             account = db.execute(
                 "SELECT * FROM account WHERE id=1"
             ).fetchone()
+
+            today = datetime.now(timezone.utc).date().isoformat()
+            if account["day_key"] != today:
+                equity_for_rollover = self._equity(db)
+                db.execute(
+                    "UPDATE account SET day_key=?, day_start_equity=? WHERE id=1",
+                    (today, equity_for_rollover)
+                )
+                account = db.execute(
+                    "SELECT * FROM account WHERE id=1"
+                ).fetchone()
+
             equity = self._equity(db)
             account = self._refresh_account_markers(db, equity)
             cash = float(account["cash"])

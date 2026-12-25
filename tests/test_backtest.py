@@ -92,6 +92,36 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(len(report["folds"]), 3)
         self.assertEqual(report["metrics"]["trade_count"], 0)
 
+    def test_walk_forward_uses_train_history_and_enters_first_test_open(self):
+        data = candles([
+            (100 + i, 102 + i, 99 + i, 101 + i, 10)
+            for i in range(8)
+        ])
+        callback_history = []
+
+        def factory(training):
+            training_end = training.index[-1]
+
+            def signal(history):
+                callback_history.append(tuple(history.index))
+                if history.index[-1] == training_end:
+                    return BacktestSignal("buy", 5, "warmup")
+                return None
+
+            return signal
+
+        report = walk_forward(
+            data,
+            factory,
+            train_size=4,
+            test_size=4,
+            periods_per_year=10,
+        )
+
+        self.assertEqual(callback_history[0], (0, 1, 2, 3))
+        self.assertEqual(report["trades"][0]["opened_at"], 4)
+        self.assertEqual(report["trades"][0]["strategy"], "warmup")
+
     def test_parameter_sensitivity_keeps_each_parameter_report(self):
         data = candles([
             (100, 101, 99, 100, 10),
