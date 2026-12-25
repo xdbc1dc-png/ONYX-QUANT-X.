@@ -30,8 +30,17 @@ Public endpoints only. Do not add exchange API keys. No live trading mode exists
 ## Validation status
 The automated test suite covers indicator edge cases, malformed candles, book validation, ensemble disagreement, sizing bounds, kill switches and arbitrage input validation. A test pass is not evidence of a profitable strategy.
 
+## Backtesting and operations
+Use only historical OHLCV CSV data for paper research:
+```bash
+python -m onyx_quantx --backtest historical.csv
+python -m unittest discover -s tests -v
+python -m onyx_quantx.dashboard
+```
+The backtest reports paper-only entry, exit, cost, win-rate and drawdown data. It does not prove forward profitability or enable live trading.
+
 ## Known limitations — deliberately not hidden
-- No order execution, paper fills, position ledger, or web dashboard in this replacement.
+- Historical backtesting is an isolated bar-by-bar research utility; it is not independent walk-forward validation.
 - No executable arbitrage: no atomic two-leg order handling, depth simulation, funding/borrow, transfer costs, FX feed, latency or legging controls.
 - MTF confirmation requires caller-supplied 5m/15m/1h candle sets and does not fetch them automatically.
 - Order-book signal is a snapshot heuristic; it does not model queue position, cancellations, spoofing, impact or exchange-specific depth precision.

@@ -1,19 +1,27 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import os
 
 @dataclass(frozen=True)
 class Config:
-    mode: str = os.getenv("TRADING_MODE", "paper").lower()
-    starting_cash_usd: float = float(os.getenv("PAPER_START_USD", "100"))
-    symbols: tuple = tuple(
-        x.strip() for x in os.getenv(
-            "SYMBOLS", "BTC/USDT,ETH/USDT"
-        ).split(",") if x.strip()
+    mode: str = field(default_factory=lambda: os.getenv("TRADING_MODE", "paper").lower())
+    starting_cash_usd: float = field(
+        default_factory=lambda: float(os.getenv("PAPER_START_USD", "100"))
     )
-    db_path: str = os.getenv("PAPER_DB_PATH", "data/onyx.db")
-    scan_interval: float = float(os.getenv("SCAN_INTERVAL_SECONDS", "30"))
-    cooldown_seconds: float = float(os.getenv("PAPER_COOLDOWN_SECONDS", "300"))
+    symbols: tuple = field(default_factory=lambda: tuple(
+        symbol.strip()
+        for symbol in os.getenv("SYMBOLS", "BTC/USDT,ETH/USDT").split(",")
+        if symbol.strip()
+    ))
+    db_path: str = field(
+        default_factory=lambda: os.getenv("PAPER_DB_PATH", "data/onyx.db")
+    )
+    scan_interval: float = field(
+        default_factory=lambda: float(os.getenv("SCAN_INTERVAL_SECONDS", "30"))
+    )
+    cooldown_seconds: float = field(
+        default_factory=lambda: float(os.getenv("PAPER_COOLDOWN_SECONDS", "300"))
+    )
 
     def validate(self):
         if self.mode != "paper":
