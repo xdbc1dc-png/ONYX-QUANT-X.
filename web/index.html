@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ONYX QUANT-X | Dashboard</title>
+<style>
+:root{--bg:#080710;--panel:#120e1d;--line:#382650;--purple:#b477ff;--gold:#dfbd70;--muted:#91899e;--green:#65e6ad;--red:#ff7188}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% 0%,#26143c,#090711 55%,#050509);color:#f2edf9;font:14px Inter,system-ui,sans-serif}
+header{padding:19px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:900;font-size:20px;letter-spacing:.12em}.brand b{color:var(--gold)}
+.sub{font-size:10px;color:var(--muted);letter-spacing:.2em;margin-top:5px}
+.status{color:var(--green);font-size:11px;letter-spacing:.12em}
+main{max-width:1500px;margin:auto;padding:16px;display:grid;gap:14px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.panel{background:linear-gradient(145deg,#171121ee,#0d0a14f5);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;box-shadow:0 8px 28px #0005}
+h3{margin:0 0 14px;color:var(--gold);font-size:10px;letter-spacing:.19em}
+.label{font-size:11px;color:var(--muted)}
+.value{font-size:25px;font-weight:800;margin-top:7px;overflow-wrap:anywhere}
+.green{color:var(--green)}.red{color:var(--red)}.purple{color:var(--purple)}.gold{color:var(--gold)}
+.columns{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;color:var(--muted);font-size:10px;letter-spacing:.1em;font-weight:600}
+td,th{padding:11px 8px;border-bottom:1px solid #ffffff12;white-space:nowrap}
+td{color:#e8e0f0}
+.scroll{overflow-x:auto}
+.empty{padding:18px 4px;color:var(--muted);font-size:12px}
+.badge{border:1px solid #4d3867;border-radius:20px;padding:5px 9px;color:var(--green);font-size:10px}
+footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#updated{color:var(--muted);font-size:10px}
+@media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}}
+@media(max-width:420px){main{padding:10px}.panel{padding:12px}.value{font-size:21px}}
+</style>
+</head>
+<body>
+<header>
+ <div><div class="brand">ONYX <b>QUANT-X</b></div><div class="sub">AUTONOMOUS QUANTITATIVE RESEARCH TERMINAL</div></div>
+ <div><div class="status">● PAPER ENGINE · LIVE DATA</div><div class="sub">LIVE EXECUTION DISABLED</div></div>
+</header>
+<main>
+ <section class="grid">
+  <div class="panel"><div class="label">TOTAL EQUITY · USD</div><div class="value gold" id="equity">—</div></div>
+  <div class="panel"><div class="label">AVAILABLE CASH · USD</div><div class="value" id="cash">—</div></div>
+  <div class="panel"><div class="label">REALISED P&L · USD</div><div class="value" id="realised">—</div></div>
+  <div class="panel"><div class="label">UNREALISED P&L · USD</div><div class="value" id="unrealised">—</div></div>
+ </section>
+
+ <section class="grid">
+  <div class="panel"><div class="label">OPEN POSITIONS</div><div class="value purple" id="count">—</div></div>
+  <div class="panel"><div class="label">GROSS EXPOSURE · USD</div><div class="value" id="exposure">—</div></div>
+  <div class="panel"><div class="label">DRAWDOWN</div><div class="value" id="drawdown">—</div></div>
+  <div class="panel"><div class="label">DAILY LOSS</div><div class="value" id="daily">—</div></div>
+ </section>
+
+ <section class="columns">
+  <div class="panel">
+   <h3>OPEN POSITIONS</h3>
+   <div class="scroll"><table><thead><tr><th>MARKET</th><th>SIDE</th><th>ENTRY</th><th>MARK</th><th>STOP</th><th>TARGET</th></tr></thead><tbody id="positions"></tbody></table></div>
+  </div>
+  <div class="panel">
+   <h3>ACCOUNT STATUS</h3>
+   <div class="label">STARTING CAPITAL</div><div class="value" id="initial">$100.00</div>
+   <div style="height:16px"></div>
+   <div class="label">PEAK EQUITY</div><div class="value" id="peak">—</div>
+   <div style="height:16px"></div>
+   <div class="label">ACCOUNT MODE</div><div class="value green" style="font-size:17px">PAPER ONLY</div>
+   <div style="height:16px"></div>
+   <div class="label">LIVE ORDERS</div><div class="value green" style="font-size:17px">DISABLED</div>
+  </div>
+ </section>
+
+ <section class="panel">
+  <h3>CLOSED TRADE HISTORY</h3>
+  <div class="scroll"><table><thead><tr><th>ID</th><th>MARKET</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>NET P&L</th><th>STRATEGY</th><th>REASON</th></tr></thead><tbody id="trades"></tbody></table></div>
+ </section>
+
+ <section class="panel">
+  <h3>RECENT ENGINE EVENTS</h3>
+  <div id="events" class="empty">Waiting for event data…</div>
+ </section>
+ <div id="updated">Connecting to local account database…</div>
+</main>
+<footer><span>ONYX QUANT-X · READ-ONLY DASHBOARD</span><span>USD PAPER ACCOUNT</span><span>NO LIVE ORDERS · NO PRIVATE KEYS</span></footer>
+
+<script>
+const $=id=>document.getElementById(id);
+const money=n=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:4,maximumFractionDigits:4});
+const num=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:8});
+const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function colour(id,n){$(id).className="value "+(Number(n)>0?"green":Number(n)<0?"red":"")}
+function render(s){
+ const a=s.account||{};
+ $("equity").textContent=money(a.equity);
+ $("cash").textContent=money(a.available_cash??a.cash);
+ $("realised").textContent=money(a.realised_pnl);
+ $("unrealised").textContent=money(a.unrealised_pnl);
+ colour("realised",a.realised_pnl);colour("unrealised",a.unrealised_pnl);
+ $("count").textContent=a.position_count??0;
+ $("exposure").textContent=money(a.gross_exposure);
+ $("drawdown").textContent=num(a.drawdown_pct)+"%";
+ $("daily").textContent=num(a.daily_loss_pct)+"%";
+ $("initial").textContent=money(a.initial_cash);
+ $("peak").textContent=money(a.peak_equity);
+
+ const positions=a.open_positions||[];
+ $("positions").innerHTML=positions.length?positions.map(p=>`<tr>
+ <td>${safe(p.symbol)}</td><td>${safe(p.side)}</td>
+ <td>${num(p.entry_price)}</td><td>${num(p.mark_price)}</td>
+ <td>${num(p.stop_price)}</td><td>${num(p.target_price)}</td></tr>`).join("")
+ :'<tr><td colspan="6" class="empty">No open positions</td></tr>';
+
+ const trades=s.trades||[];
+ $("trades").innerHTML=trades.length?trades.map(t=>`<tr>
+ <td>${safe(t.id)}</td><td>${safe(t.symbol)}</td><td>${safe(t.side)}</td>
+ <td>${num(t.entry_price)}</td><td>${num(t.exit_price)}</td>
+ <td class="${Number(t.net_pnl)>=0?'green':'red'}">${money(t.net_pnl)}</td>
+ <td>${safe(t.strategy)}</td><td>${safe(t.reason)}</td></tr>`).join("")
+ :'<tr><td colspan="8" class="empty">No closed trades recorded</td></tr>';
+
+ const events=s.events||[];
+ $("events").innerHTML=events.length?events.slice(0,15).map(e=>
+ `<div style="padding:9px 2px;border-bottom:1px solid #ffffff12">
+ <span class="gold">${safe(e.event||"EVENT")}</span>
+ <span class="label"> ${safe(e.timestamp||"")}</span>
+ <div class="label">${safe(typeof e.details==="string"?e.details:JSON.stringify(e.details||{}))}</div>
+ </div>`).join(""):'No recent events';
+ $("updated").textContent="Last database refresh: "+new Date().toLocaleTimeString()+" · Auto refresh: 5 seconds";
+}
+async function refresh(){
+ try{
+  const r=await fetch("/api/state",{cache:"no-store"});
+  if(!r.ok)throw new Error("API HTTP "+r.status);
+  const s=await r.json();
+  if(s.error)throw new Error(s.error);
+  render(s);
+ }catch(e){
+  $("updated").textContent="Dashboard API error: "+e.message;
+ }
+}
+refresh();
+setInterval(refresh,5000);
+</script>
+</body>
+</html>

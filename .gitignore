@@ -1,0 +1,39 @@
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*secret*
+*credential*
+
+# Databases and SQLite files
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Backups and historical patch copies
+backups/
+*.backup
+*.backup.*
+*.pre_*
+*.tar.gz
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs and runtime files
+*.log
+*.pid
+
+# OS/editor files
+.DS_Store
+.idea/
+.vscode/

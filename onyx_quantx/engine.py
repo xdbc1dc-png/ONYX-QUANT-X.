@@ -1,0 +1,187 @@
+"""Automatic market scanner and paper-only execution engine."""
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+import pandas as pd
+
+from .config import CFG
+from .exchanges import Venue
+from .paper import PaperBroker
+from .strategies import (
+    momentum, mean_reversion, breakout, volatility_expansion,
+    orderbook_imbalance, multi_timeframe, ensemble
+)
+
+TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
+COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
+
+
+def candle_frame(rows, timeframe):
+    """Discard the currently forming candle before calculating indicators."""
+    df = pd.DataFrame(rows, columns=COLUMNS)
+    if df.empty:
+        raise ValueError(f"No {timeframe} candles received")
+    now_ms = time.time() * 1000
+    duration = TIMEFRAMES[timeframe]
+    df = df[df["timestamp"].astype(float) + duration <= now_ms]
+    df = df.dropna(subset=["open", "high", "low", "close", "volume"])
+    if len(df) < 80:
+        raise ValueError(f"Insufficient completed {timeframe} candles: {len(df)}")
+    return df.reset_index(drop=True)
+
+
+class PaperTradingEngine:
+    def __init__(self, venue="bingx", symbols=None, broker=None):
+        self.venue = Venue(venue)
+        self.symbols = list(symbols or CFG.symbols)
+        self.broker = broker or PaperBroker(
+            db_path=CFG.db_path,
+            starting_cash=CFG.starting_cash_usd
+        )
+        self.cooldown = CFG.cooldown_seconds
+        self._last_entry = {}
+        self.venue.markets()
+
+    def _frames(self, symbol):
+        snap = self.venue.snapshot(symbol, timeframe="1m", limit=150)
+        frames = {"1m": candle_frame(snap["candles"], "1m")}
+        for tf in ("5m", "15m", "1h"):
+            rows = self.venue.client.fetch_ohlcv(symbol, tf, limit=150)
+            frames[tf] = candle_frame(rows, tf)
+        return snap, frames
+
+    def _cooldown_active(self, symbol):
+        if self.cooldown <= 0:
+            return False
+
+        now = time.time()
+        try:
+            with sqlite3.connect(self.broker.db_path, timeout=15) as db:
+                rows = db.execute(
+                    "SELECT timestamp, details FROM events "
+                    "WHERE event='POSITION_OPENED' "
+                    "ORDER BY timestamp DESC LIMIT 500"
+                ).fetchall()
+
+            for timestamp, details in rows:
+                event = json.loads(details)
+                if event.get("symbol") == symbol:
+                    return now - float(timestamp) < self.cooldown
+
+            return False
+        except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError):
+            # Fail closed: do not open a trade if cooldown status cannot be verified.
+            return True
+
+    def run_once(self):
+        results = []
+        marks = {}
+
+        # First collect market data and manage any existing positions.
+        market_data = {}
+        for symbol in self.symbols:
+            try:
+                snap, frames = self._frames(symbol)
+                bid = float(snap["bid"])
+                ask = float(snap["ask"])
+                if bid <= 0 or ask <= 0 or ask < bid:
+                    raise ValueError(f"Invalid market quote for {symbol}")
+                marks[symbol] = {"bid": bid, "ask": ask}
+                market_data[symbol] = (snap, frames)
+            except Exception as exc:
+                results.append({
+                    "symbol": symbol, "mode": "PAPER",
+                    "status": "DATA_ERROR", "error": str(exc)
+                })
+
+        if marks:
+            try:
+                self.broker.manage_positions(marks)
+            except Exception as exc:
+                results.append({
+                    "mode": "PAPER", "status": "POSITION_MANAGER_ERROR",
+                    "error": str(exc)
+                })
+
+        for symbol, (snap, frames) in market_data.items():
+            try:
+                parts = {
+                    "momentum": momentum(frames["1m"]),
+                    "mean_reversion": mean_reversion(frames["1m"]),
+                    "breakout": breakout(frames["1m"]),
+                    "volatility_expansion": volatility_expansion(frames["1m"]),
+                    "orderbook": orderbook_imbalance(snap["book"]),
+                    "multi_timeframe": multi_timeframe({
+                        "5m": frames["5m"],
+                        "15m": frames["15m"],
+                        "1h": frames["1h"]
+                    })
+                }
+                signal = ensemble(parts)
+                execution = {
+                    "opened": False,
+                    "reason": "No qualifying paper signal"
+                }
+
+                if signal.side in ("buy", "sell"):
+                    if signal.stop_distance <= 0:
+                        execution["reason"] = "Rejected: no valid positive stop distance"
+                    elif self._cooldown_active(symbol):
+                        execution["reason"] = "Rejected: entry cooldown active"
+                    else:
+                        entry_price = (
+                            float(snap["ask"]) if signal.side == "buy"
+                            else float(snap["bid"])
+                        )
+                        execution = self.broker.open_position(
+                            symbol=symbol,
+                            side=signal.side,
+                            price=entry_price,
+                            stop_distance=signal.stop_distance,
+                            strategy="ensemble",
+                            target_r=2.0
+                        )
+                        if execution.get("opened"):
+                            self._last_entry[symbol] = time.time()
+
+                results.append({
+                    "venue": self.venue.name,
+                    "symbol": symbol,
+                    "mode": "PAPER",
+                    "bid": snap["bid"],
+                    "ask": snap["ask"],
+                    "spread_bps": (snap["ask"] / snap["bid"] - 1) * 10000,
+                    "signal": signal.__dict__,
+                    "strategies": {k: v.__dict__ for k, v in parts.items()},
+                    "execution": execution,
+                    "live_order_submitted": False
+                })
+            except Exception as exc:
+                results.append({
+                    "symbol": symbol, "mode": "PAPER",
+                    "status": "SCAN_ERROR", "error": str(exc),
+                    "live_order_submitted": False
+                })
+
+        return {
+            "timestamp": time.time(),
+            "mode": "PAPER",
+            "currency": "USD",
+            "account": self.broker.snapshot(),
+            "results": results,
+            "live_trading_enabled": False
+        }
+
+    def run_forever(self, interval=None):
+        interval = float(interval or CFG.scan_interval)
+        while True:
+            report = self.run_once()
+            print(json.dumps(report, indent=2, default=str), flush=True)
+            time.sleep(interval)
+
+
+# Backwards-compatible name for existing imports.
+ResearchEngine = PaperTradingEngine
