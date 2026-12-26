@@ -177,8 +177,7 @@ class LiveExchangeGateway:
                 "type": str(order_type).upper(),
                 "quantity": quantity,
             }
-            if params["type"] in {"MARKET", "LIMIT"}:
-                params["clientOrderId"] = client_order_id
+            params["clientOrderId"] = client_order_id
             if price is not None:
                 params["price"] = price
             if str(order_type).lower() == "limit":

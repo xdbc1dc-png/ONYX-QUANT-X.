@@ -89,8 +89,9 @@ not enabled by this change; the existing live engine rejects demo mode.
 
 Do not configure or activate production trading with this revision. A
 source-level guard keeps live entries disabled; setting `LIVE_TRADING_ENABLED`
-does not override it. The exchange execution lifecycle, demo trading and
-production authentication have not been verified. The read-only demo preflight
+does not override it. The exchange execution lifecycle and protection lifecycle
+are connected to reconciliation and central risk, but autonomous demo and
+production order behavior have not been verified. The read-only demo preflight
 does not exercise order permissions or trading.
 
 The engine disarms on restart. A fresh dashboard START is required, but START

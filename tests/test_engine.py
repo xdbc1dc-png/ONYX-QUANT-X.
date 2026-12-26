@@ -1,5 +1,9 @@
+import tempfile
+import time
 import unittest
 from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from onyx_quantx.engine import (
@@ -8,6 +12,7 @@ from onyx_quantx.engine import (
     PaperTradingEngine,
     candle_frame,
 )
+from onyx_quantx.exchange_state import ExchangeStateStore
 
 
 class CandleFrameTests(unittest.TestCase):
@@ -441,6 +446,136 @@ class LiveEntryFinalizationTests(unittest.TestCase):
             self.assertIsNone(LiveTradingEngine._filled_quantity({
                 "response": {"executedQty": quantity},
             }))
+
+class DeterministicLiveSimulatorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = ExchangeStateStore(Path(temp.name) / "live.db")
+        self.state.save_account_snapshot({
+            "asset": "USDT",
+            "balance": "100",
+            "equity": "100",
+            "availableMargin": "100",
+            "usedMargin": "0",
+            "frozenMargin": "0",
+            "unrealizedProfit": "0",
+            "realizedProfit": "0",
+        })
+        self.state.reconcile_positions([])
+        self.state.reconcile_open_orders([])
+
+        self.engine = object.__new__(LiveTradingEngine)
+        self.engine.state = self.state
+        self.engine.gateway = Mock()
+        self.engine.gateway.set_margin_mode.return_value = {"marginType": "CROSSED"}
+        self.engine.gateway.set_leverage.return_value = {"longLeverage": 5}
+        self.engine.gateway.new_client_order_id.return_value = "onyx-entry-1"
+        self.engine.client = Mock()
+        self.engine.client.leverage.return_value = {
+            "data": {"longLeverage": 5, "shortLeverage": 5},
+        }
+        self.engine.venue = Mock()
+        self.engine.venue.markets.return_value = {
+            "BTC/USDT": {
+                "precision": {"amount": "0.001", "price": "0.1"},
+                "limits": {
+                    "amount": {"min": "0.001"},
+                    "cost": {"min": "5"},
+                },
+                "contractSize": 1,
+            },
+        }
+        self.snap = {
+            "bid": 100,
+            "ask": 100.1,
+            "timestamp_ms": time.time() * 1000,
+            "quote_volume": Decimal(5000000),
+        }
+        self.signal = SimpleNamespace(
+            side="buy",
+            stop_distance=1.0,
+            score=0.8,
+            reason="deterministic simulator",
+        )
+
+    def test_full_fill_and_protection_are_reconciled_by_simulator(self):
+        self.engine.gateway.submit_market_order.return_value = {
+            "state": "ACKNOWLEDGED",
+            "orderId": "entry-1",
+            "clientOrderId": "onyx-entry-1",
+        }
+        self.engine.gateway.fetch_order.side_effect = [
+            {"state": "FILLED", "response": {"executedQty": "0.001"}},
+            {"state": "ACKNOWLEDGED", "response": {"status": "NEW"}},
+            {"state": "ACKNOWLEDGED", "response": {"status": "NEW"}},
+        ]
+        self.engine.gateway.submit_order.side_effect = [
+            {"state": "ACKNOWLEDGED", "orderId": "sl-1", "clientOrderId": "onyx-protection-sl-1"},
+            {"state": "ACKNOWLEDGED", "orderId": "tp-1", "clientOrderId": "onyx-protection-tp-1"},
+        ]
+
+        result = self.engine._submit_live_signal(
+            "BTC-USDT", "BTC/USDT", self.snap, self.signal,
+            Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+        )
+        self.assertTrue(result["protected"])
+        self.assertEqual(len(self.state.live_snapshot()["orders"]), 1)
+        self.state.record_risk_decision(
+            "risk-sim", "BTC-USDT", True, "approved",
+        )
+        self.assertEqual(self.state.live_snapshot()["risk_decisions"][0]["allowed"], 1)
+
+    def test_partial_fill_cancelled_before_protection_submission(self):
+        self.engine.gateway.submit_market_order.return_value = {
+            "state": "ACKNOWLEDGED",
+            "orderId": "entry-1",
+            "clientOrderId": "onyx-entry-1",
+        }
+        self.engine.gateway.fetch_order.side_effect = [
+            {"state": "PARTIALLY_FILLED", "response": {"executedQty": "0.0005"}},
+            {"state": "CANCELLED", "response": {"executedQty": "0.0005"}},
+            {"state": "ACKNOWLEDGED", "response": {"status": "NEW"}},
+            {"state": "ACKNOWLEDGED", "response": {"status": "NEW"}},
+        ]
+        self.engine.gateway.cancel_order.return_value = {"state": "CANCELLED"}
+        self.engine.gateway.submit_order.side_effect = [
+            {"state": "ACKNOWLEDGED", "orderId": "sl-1", "clientOrderId": "onyx-protection-sl-1"},
+            {"state": "ACKNOWLEDGED", "orderId": "tp-1", "clientOrderId": "onyx-protection-tp-1"},
+        ]
+
+        result = self.engine._submit_live_signal(
+            "BTC-USDT", "BTC/USDT", self.snap, self.signal,
+            Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+        )
+        self.assertTrue(result["protected"])
+        self.assertEqual(result["quantity"], Decimal("0.099"))
+        self.assertEqual(
+            self.state.live_snapshot()["protections"][0]["quantity"],
+            "0.0005",
+        )
+
+    def test_stale_market_data_is_rejected_before_submission(self):
+        stale = {**self.snap, "timestamp_ms": (time.time() - 120) * 1000}
+        result = self.engine._submit_live_signal(
+            "BTC-USDT", "BTC/USDT", stale, self.signal,
+            Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+        )
+        self.assertFalse(result["opened"])
+        self.assertIn("stale", result["reason"])
+        self.engine.gateway.submit_market_order.assert_not_called()
+
+    def test_margin_mode_and_leverage_mismatch_block_submission(self):
+        self.engine.client.leverage.return_value = {
+            "data": {"longLeverage": 10, "shortLeverage": 10},
+        }
+        result = self.engine._submit_live_signal(
+            "BTC-USDT", "BTC/USDT", self.snap, self.signal,
+            Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+        )
+        self.assertFalse(result["opened"])
+        self.assertIn("leverage", result["reason"])
+        self.engine.gateway.submit_market_order.assert_not_called()
 
 
 if __name__ == "__main__":

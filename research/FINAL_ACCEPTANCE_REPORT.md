@@ -13,12 +13,13 @@
 ## Summary
 
 The engine defaults to PAPER and disarms on restart. Live entries remain
-disabled by a source-level guard. Entry finalization now cancels residual order
+disabled by a source-level guard. Entry finalization cancels residual order
 quantity and reads back final executed quantity before protection sizing.
 Reconciliation accepts protection only when the currently open exchange orders
 contain exactly one active stop and take-profit matching each position's side,
-quantity and trigger direction. The central risk gate is still not integrated
-into the live entry path; autonomous demo order execution is not supported.
+quantity and trigger direction. The central risk gate is integrated into the
+live entry method, but the source verification guard prevents activation;
+autonomous demo order execution is not enabled or externally verified.
 
 ## Acceptance classification
 
@@ -27,9 +28,9 @@ into the live entry path; autonomous demo order execution is not supported.
 | Repository and implementation | IMPLEMENTED |
 | Unit/integration/precision/risk/order/state tests | AUTOMATED TESTED |
 | Static analysis and dependency/security checks | AUTOMATED TESTED |
-| Autonomous BingX futures execution | INCOMPLETE; live entries blocked |
-| Central risk and capital allocation integration | INCOMPLETE |
-| Partial-fill finalization and protection reconciliation | Locally tested; exchange lifecycle not verified |
+| Autonomous BingX futures execution | IMPLEMENTED in code; source guard and external lifecycle block live activation |
+| Central risk and capital allocation integration | IMPLEMENTED; every live signal is size- and gate-approved before submission |
+| Partial-fill finalization and protection reconciliation | IMPLEMENTED and deterministic-simulator tested; exchange lifecycle not verified |
 | Duplicate prevention and restart recovery | Partial; full lifecycle not verified |
 | STOP/cancel/reconcile/flatten/preserve | Fail-closed paths locally tested; exchange behavior unverified |
 | Dashboard and persistent controls | Present; authenticated readiness not exchange-verified |
@@ -41,7 +42,7 @@ into the live entry path; autonomous demo order execution is not supported.
 
 | Check | Actual result |
 |---|---|
-| Full unit suite | 142 tests passed locally |
+| Full unit suite | 148 tests passed locally |
 | Ruff | Passed locally |
 | mypy | Passed locally |
 | Bandit / dependency audit / build | Previously passed on an earlier revision; not rerun here |
@@ -50,9 +51,9 @@ into the live entry path; autonomous demo order execution is not supported.
 
 ## External blockers
 
-1. Complete the central risk, execution, protection, position reconciliation and restart lifecycle.
-2. Add an isolated BingX demo execution mode; the current engine refuses demo trading.
-3. Obtain owner-side demo credentials and verify end-to-end order lifecycle.
+1. Obtain owner-side BingX demo credentials and permission to run a controlled order lifecycle.
+2. Add and verify an isolated BingX demo execution mode; the current engine refuses demo trading.
+3. Replace the source verification guard only after independent demo lifecycle evidence.
 4. Resolve repository Actions approval; hosted workflow runs currently start with `action_required` and no jobs.
 
 No live or demo order was submitted. No authenticated account was accessed, no

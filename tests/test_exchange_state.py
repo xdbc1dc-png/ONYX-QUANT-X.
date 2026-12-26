@@ -90,6 +90,28 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(protection["status"], "UNKNOWN")
         self.assertEqual(protection["verified"], 0)
 
+    def test_fill_history_is_persisted_deduplicated_and_decimal_text(self):
+        fill = {
+            "tradeId": "fill-1",
+            "orderId": "order-1",
+            "clientOrderId": "onyx-1",
+            "symbol": "BTC-USDT",
+            "side": "BUY",
+            "quantity": "0.001",
+            "price": "100.25",
+            "commission": "0.0001",
+            "commissionAsset": "USDT",
+            "realizedPnl": "0",
+            "time": 1_700_000_000_000,
+        }
+        inserted = self.store.record_fill_history([fill])
+        duplicate = self.store.record_fill_history([fill])
+        snapshot = self.store.live_snapshot()
+        self.assertEqual(inserted, 1)
+        self.assertEqual(duplicate, 0)
+        self.assertEqual(len(snapshot["executions"]), 1)
+        self.assertEqual(snapshot["executions"][0]["symbol"], "BTC-USDT")
+
     def test_invalid_state_is_rejected(self):
         self.store.create_order(
             "onyx-3", "SOL/USDT:USDT", "buy", "market", "1"

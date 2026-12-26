@@ -26,8 +26,10 @@ not manage or close existing positions; inspect those on BingX.
 - An entry is not considered final until its exchange order reaches a terminal
   state. Any remaining open quantity is cancelled and the final executed
   quantity is read back before protection is sized.
-- Live entries are disabled; the central futures risk gate is not yet wired
-  into execution.
+- The central futures risk gate governs live sizing and order approval,
+  including margin, exposure, leverage, stale data, liquidity and drawdown.
+- Live entries remain disabled by a source-level verification guard until
+  authenticated demo lifecycle evidence is available.
 - Protection reconciliation only trusts exactly one active stop and take-profit
   per position, with matching side, quantity and trigger direction. Filled,
   partial, stale or mismatched protection is not treated as active.

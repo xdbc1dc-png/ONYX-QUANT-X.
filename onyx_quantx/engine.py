@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import threading
 import time
+import uuid
 from decimal import Decimal
 
 import pandas as pd
@@ -22,7 +23,7 @@ from .exchange_state import ExchangeStateStore
 from .exchanges import Venue
 from .futures import ContractSpec, contract_quantity
 from .paper import PaperBroker
-from .risk import size_futures_order
+from .risk import size_futures_order, validate_futures_order
 from .strategies import (
     breakout,
     ensemble,
@@ -462,6 +463,16 @@ class LiveTradingEngine:
         income_data = income_payload.get("data")
         if isinstance(income_data, list):
             self.state.record_income(income_data)
+        try:
+            fills_payload = self.client.fill_history(limit=100)
+            fills_data = fills_payload.get("data")
+            if isinstance(fills_data, list):
+                self.state.record_fill_history(fills_data)
+        except BingXAPIError:
+            self.state.record_audit_event(
+                "FILL_HISTORY_UNAVAILABLE",
+                details={"exchange": "BingX"},
+            )
 
         active_symbols = []
         for contract in contract_data:
@@ -783,14 +794,20 @@ class LiveTradingEngine:
             if item["symbol"]
         ]
         if not active_symbols:
-            active_symbols = sorted(
-                str(symbol)
-                for symbol in {
-                    item.get("symbol")
-                    for item in self.client.contracts().get("data", [])
+            try:
+                scan = self.venue.scan_perpetuals(
+                    min_quote_volume=1_000_000,
+                    max_spread_bps=20,
+                )
+                active_symbols = [item["symbol"] for item in scan[:50]]
+            except Exception as exc:
+                return {
+                    "timestamp": time.time(),
+                    "mode": "LIVE",
+                    "status": "MARKET_SCAN_ERROR",
+                    "error_type": type(exc).__name__,
+                    "live_order_submitted": False,
                 }
-                if isinstance(symbol, str) and symbol.endswith("-USDT")
-            )[:50]
 
         current_exposure = sum(
             (
@@ -955,6 +972,17 @@ class LiveTradingEngine:
         self, bingx_symbol, ccxt_symbol, snap, signal,
         equity, available_margin, current_exposure, reserved_margin,
     ):
+        signal_id = f"signal-{uuid.uuid4().hex}"
+        signal_stop = Decimal(str(signal.stop_distance))
+        self.state.record_strategy_signal(
+            signal_id,
+            bingx_symbol,
+            "ensemble",
+            signal.side,
+            score=Decimal(str(signal.score)),
+            stop_distance=signal_stop,
+            details={"reason": signal.reason},
+        )
         snapshot = self.state.live_snapshot()
         if any(
             position["symbol"] == bingx_symbol
@@ -1020,7 +1048,7 @@ class LiveTradingEngine:
             available_margin=available_margin,
             reserved_margin=reserved_margin,
             price=entry,
-            stop_distance=Decimal(str(signal.stop_distance)),
+            stop_distance=signal_stop,
             leverage=leverage,
             current_exposure=current_exposure,
             quantity_step=quantity_step,
@@ -1028,7 +1056,89 @@ class LiveTradingEngine:
             minimum_notional=minimum_notional,
         )
         if not sized["allowed"]:
+            self.state.record_risk_decision(
+                f"risk-{uuid.uuid4().hex}",
+                bingx_symbol,
+                False,
+                sized["reason"],
+                equity=equity,
+                available_margin=available_margin,
+                reserved_margin=reserved_margin,
+                proposed_notional=0,
+                required_margin=0,
+                details={"stage": "position_sizing"},
+            )
             return {"opened": False, "reason": sized["reason"]}
+
+        try:
+            references = self.state.risk_reference_equity()
+            spread_bps = (
+                (Decimal(str(snap["ask"])) / Decimal(str(snap["bid"])) - 1)
+                * Decimal(10000)
+            )
+            liquidity = Decimal(str(snap.get("quote_volume") or 0))
+            data_age = max(
+                Decimal(0),
+                (Decimal(str(time.time() * 1000)) - Decimal(str(snap["timestamp_ms"])))
+                / Decimal(1000),
+            )
+            correlated_exposure = sum(
+                (
+                    abs(
+                        Decimal(str(position["quantity"]))
+                        * Decimal(str(
+                            position["mark_price"] or position["entry_price"]
+                        ))
+                    )
+                    for position in snapshot["positions"]
+                    if position["position_side"] == position_side
+                ),
+                Decimal(0),
+            )
+            open_position_count = len(snapshot["positions"])
+            approved = validate_futures_order(
+                equity=equity,
+                available_margin=available_margin,
+                reserved_margin=reserved_margin,
+                proposed_notional=sized["notional"],
+                leverage=leverage,
+                spread_bps=spread_bps,
+                liquidity_usd=liquidity,
+                data_age_seconds=data_age,
+                exchange_connected=True,
+                open_position_count=open_position_count,
+                current_exposure=current_exposure,
+                correlated_exposure=correlated_exposure,
+                day_start_equity=references["day_start_equity"],
+                peak_equity=references["peak_equity"],
+            )
+        except (ArithmeticError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+            approved = {
+                "allowed": False,
+                "reason": f"central risk preflight failed: {type(exc).__name__}",
+            }
+
+        self.state.record_risk_decision(
+            f"risk-{uuid.uuid4().hex}",
+            bingx_symbol,
+            approved["allowed"],
+            approved["reason"],
+            equity=equity,
+            available_margin=available_margin,
+            reserved_margin=reserved_margin,
+            proposed_notional=sized["notional"],
+            required_margin=approved.get("required_margin", sized["required_margin"]),
+            details={
+                "stage": "central_futures_gate",
+                "spread_bps": str(spread_bps if "spread_bps" in locals() else 0),
+                "liquidity_usd": str(liquidity if "liquidity" in locals() else 0),
+                "correlated_exposure": str(
+                    correlated_exposure if "correlated_exposure" in locals() else 0
+                ),
+            },
+        )
+        if not approved["allowed"]:
+            return {"opened": False, "reason": approved["reason"]}
 
         contract_size = Decimal(str(market.get("contractSize") or 1))
         spec = ContractSpec.create(
@@ -1183,6 +1293,7 @@ class LiveTradingEngine:
                     stop_price=stop_price,
                     position_side=position_side,
                     reduce_only=True,
+                    client_order_id=f"onyx-protection-sl-{uuid.uuid4().hex}",
                 )
                 take_order = self.gateway.submit_order(
                     bingx_symbol,
@@ -1192,6 +1303,7 @@ class LiveTradingEngine:
                     stop_price=take_profit,
                     position_side=position_side,
                     reduce_only=True,
+                    client_order_id=f"onyx-protection-tp-{uuid.uuid4().hex}",
                 )
                 protection_ids = (
                     stop_order.get("orderId"),
@@ -1218,6 +1330,11 @@ class LiveTradingEngine:
                             protection_quantity,
                             trigger_price,
                             status=status["state"],
+                            client_order_id=(
+                                stop_order["clientOrderId"]
+                                if protection_type == "STOP_LOSS"
+                                else take_order["clientOrderId"]
+                            ),
                             parent_client_order_id=client_order_id,
                             verified=status["state"] == "ACKNOWLEDGED",
                             raw_response=status,

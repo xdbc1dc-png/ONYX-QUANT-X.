@@ -12,6 +12,43 @@ from onyx_quantx.risk import (
 
 class AllocatorTests(unittest.TestCase):
 
+    def test_central_gate_rejects_when_equity_or_portfolio_changed(self):
+        approved = validate_futures_order(
+            equity=160,
+            available_margin=150,
+            reserved_margin=10,
+            proposed_notional=16,
+            leverage=5,
+            spread_bps=8,
+            liquidity_usd=5_000_000,
+            data_age_seconds=2,
+            exchange_connected=True,
+            open_position_count=1,
+            current_exposure=20,
+            correlated_exposure=0,
+            day_start_equity=160,
+            peak_equity=160,
+        )
+        self.assertTrue(approved["allowed"])
+
+        exhausted = validate_futures_order(
+            equity=80,
+            available_margin=20,
+            reserved_margin=20,
+            proposed_notional=8,
+            leverage=5,
+            spread_bps=8,
+            liquidity_usd=5_000_000,
+            data_age_seconds=2,
+            exchange_connected=True,
+            open_position_count=1,
+            current_exposure=24,
+            correlated_exposure=0,
+            day_start_equity=100,
+            peak_equity=160,
+        )
+        self.assertFalse(exhausted["allowed"])
+
     def test_futures_risk_requires_connected_data_and_margin(self):
         limits = FuturesRiskLimits()
         approved = validate_futures_order(

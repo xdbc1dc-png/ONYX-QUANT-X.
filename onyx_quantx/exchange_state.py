@@ -301,8 +301,10 @@ class ExchangeStateStore:
                 "(client_order_id,symbol,side,order_type,quantity,price,"
                 "state,created_at,updated_at,raw_response) "
                 "VALUES(?,?,?,?,?,?,'CREATED',?,?,NULL)",
-                (client_order_id, symbol, side, order_type, quantity,
-                 price, now, now),
+                (
+                   client_order_id, symbol, side, order_type, str(quantity),
+                   None if price is None else str(price), now, now,
+                ),
             )
             if intent is not None:
                 db.execute(
@@ -318,10 +320,10 @@ class ExchangeStateStore:
                         intent["position_side"],
                         side,
                         order_type,
-                        quantity,
-                        intent["entry_price"],
-                        intent["stop_price"],
-                        intent["take_profit_price"],
+                        str(quantity),
+                        str(intent["entry_price"]),
+                        str(intent["stop_price"]),
+                        str(intent["take_profit_price"]),
                         now,
                         json.dumps(intent, default=str, sort_keys=True),
                     ),
@@ -582,11 +584,11 @@ class ExchangeStateStore:
                 "SELECT MAX(equity) AS peak FROM live_account_snapshots"
             ).fetchone()
             return {
-                "equity": float(latest["equity"]),
-                "day_start_equity": float(
+                "equity": str(latest["equity"]),
+                "day_start_equity": str(
                     daily["equity"] if daily else latest["equity"]
                 ),
-                "peak_equity": float(peak["peak"]),
+                "peak_equity": str(peak["peak"]),
             }
 
     def record_income(self, entries):
@@ -619,6 +621,58 @@ class ExchangeStateStore:
                 "INSERT OR IGNORE INTO live_income_ledger "
                 "(transaction_id,symbol,category,income_type,amount,asset,"
                 "occurred_at,trade_id,raw_response) VALUES(?,?,?,?,?,?,?,?,?)",
+                normalized,
+            )
+            return db.total_changes - before
+
+    def record_fill_history(self, entries):
+        if not isinstance(entries, list):
+            raise ValueError("fill history must be a list")
+        normalized = []
+        for item in entries:
+            if not isinstance(item, dict):
+                raise ValueError("fill history entry must be an object")
+            fill_id = (
+                item.get("tradeId")
+                or item.get("tradeID")
+                or item.get("id")
+                or item.get("orderId")
+            )
+            if fill_id in (None, ""):
+                raise ValueError("fill history entry is missing its fill ID")
+            symbol = item.get("symbol")
+            side = item.get("side")
+            quantity = item.get("executedQty", item.get("qty", item.get("quantity")))
+            price = item.get("price", item.get("avgPrice"))
+            if not isinstance(symbol, str) or not isinstance(side, str):
+                raise ValueError("fill history entry is missing symbol or side")
+            if quantity in (None, "") or price in (None, ""):
+                raise ValueError("fill history entry is missing quantity or price")
+            occurred_at = item.get(
+                "time", item.get("timestamp", item.get("updateTime", time.time() * 1000))
+            )
+            normalized.append((
+                str(fill_id),
+                str(item.get("clientOrderId", "")),
+                str(item.get("orderId", item.get("orderID", ""))),
+                symbol,
+                str(side).upper(),
+                self._finite(quantity, "fill quantity"),
+                self._finite(price, "fill price"),
+                self._finite(item.get("commission", item.get("fee", 0)), "fill fee"),
+                str(item.get("commissionAsset", item.get("feeAsset", ""))),
+                self._finite(item.get("realizedPnl", item.get("realizedProfit", 0)), "realized PnL"),
+                self._finite(occurred_at, "fill time") / 1000,
+                json.dumps(item, default=str, sort_keys=True),
+            ))
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            before = db.total_changes
+            db.executemany(
+                "INSERT OR IGNORE INTO live_execution_ledger "
+                "(execution_id,client_order_id,exchange_order_id,symbol,side,"
+                "quantity,price,commission,commission_asset,realized_pnl,"
+                "occurred_at,raw_response) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 normalized,
             )
             return db.total_changes - before
@@ -802,7 +856,8 @@ class ExchangeStateStore:
                 "(signal_id,symbol,strategy,side,score,stop_distance,details,"
                 "occurred_at) VALUES(?,?,?,?,?,?,?,?)",
                 (
-                    signal_id, symbol, strategy, side, score,
+                    signal_id,                     symbol, strategy, side,
+                    None if score is None else str(score),
                     None if stop_distance is None else str(stop_distance),
                     json.dumps(details or {}, default=str, sort_keys=True),
                     time.time(),
@@ -954,6 +1009,14 @@ class ExchangeStateStore:
                 "SELECT * FROM live_audit_events "
                 "ORDER BY occurred_at DESC LIMIT 100"
             ).fetchall()
+            risk_decisions = db.execute(
+                "SELECT * FROM live_risk_decisions "
+                "ORDER BY occurred_at DESC LIMIT 100"
+            ).fetchall()
+            strategy_signals = db.execute(
+                "SELECT * FROM live_strategy_signals "
+                "ORDER BY occurred_at DESC LIMIT 100"
+            ).fetchall()
             return {
                 "account": dict(account) if account else None,
                 "positions": [dict(row) for row in positions],
@@ -963,4 +1026,6 @@ class ExchangeStateStore:
                 "executions": [dict(row) for row in executions],
                 "protections": [dict(row) for row in protections],
                 "audit_events": [dict(row) for row in audits],
+                "risk_decisions": [dict(row) for row in risk_decisions],
+                "strategy_signals": [dict(row) for row in strategy_signals],
             }
