@@ -36,6 +36,7 @@ from .strategies import (
 
 TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
+LIVE_ENTRY_VERIFIED = False
 
 
 def candle_frame(rows, timeframe):
@@ -164,7 +165,7 @@ class PaperTradingEngine:
             results.append({
                 "mode": "PAPER",
                 "status": "UNIVERSE_SCAN_ERROR",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
             })
 
         for symbol in active_symbols:
@@ -182,7 +183,7 @@ class PaperTradingEngine:
             except Exception as exc:
                 results.append({
                     "symbol": symbol, "mode": "PAPER",
-                    "status": "DATA_ERROR", "error": str(exc)
+                    "status": "DATA_ERROR", "error_type": type(exc).__name__
                 })
 
         if marks:
@@ -191,7 +192,7 @@ class PaperTradingEngine:
             except Exception as exc:
                 results.append({
                     "mode": "PAPER", "status": "POSITION_MANAGER_ERROR",
-                    "error": str(exc)
+                    "error_type": type(exc).__name__
                 })
 
         for symbol, (snap, frames) in market_data.items():
@@ -257,7 +258,7 @@ class PaperTradingEngine:
             except Exception as exc:
                 results.append({
                     "symbol": symbol, "mode": "PAPER",
-                    "status": "SCAN_ERROR", "error": str(exc),
+                    "status": "SCAN_ERROR", "error_type": type(exc).__name__,
                     "live_order_submitted": False
                 })
 
@@ -274,6 +275,7 @@ class PaperTradingEngine:
         """Run as a persistent service, honoring durable dashboard state."""
         interval = float(interval or CFG.scan_interval)
         self._service_mode = True
+        self.broker.request_operating_state("STOPPED")
         while True:
             state = self.broker.operating_state()
             if state["desired_state"] == "STOPPED":
@@ -309,7 +311,7 @@ class PaperTradingEngine:
                 print(json.dumps({
                     "mode": "PAPER",
                     "status": "ENGINE_ERROR",
-                    "error": str(exc),
+                    "error_type": type(exc).__name__,
                 }), file=sys.stderr, flush=True)
                 time.sleep(min(interval, 5))
                 continue
@@ -359,7 +361,7 @@ class PaperTradingEngine:
                     "mode": "PAPER",
                     "event": "STOP_POSITION_CLOSE_RETRY",
                     "symbol": symbol,
-                    "error": str(exc),
+                    "error_type": type(exc).__name__,
                 }), file=sys.stderr, flush=True)
 
 
@@ -370,6 +372,8 @@ class LiveTradingEngine:
         CFG.validate()
         if CFG.mode != "LIVE":
             raise RuntimeError("LiveTradingEngine requires TRADING_MODE=LIVE")
+        self.state = ExchangeStateStore(CFG.db_path)
+        self.state.stop_on_engine_start()
         if not CFG.live_credentials_configured:
             raise RuntimeError(
                 "LIVE CONFIGURED — AUTHENTICATION BLOCKED: "
@@ -381,7 +385,6 @@ class LiveTradingEngine:
             enabled=True,
             client=self.client,
         )
-        self.state = ExchangeStateStore(CFG.db_path)
         self.venue = Venue(venue)
         self.stream = BingXStream(self.client, self.state)
         self.ready = False
@@ -400,8 +403,15 @@ class LiveTradingEngine:
         position_data = positions_payload.get("data")
         order_data = orders_payload.get("data")
         contract_data = contracts_payload.get("data")
-        if not isinstance(balance_data, dict):
+        if not isinstance(balance_data, list):
             raise RuntimeError("BingX account balance response is unavailable")
+        matches = [
+            item for item in balance_data
+            if isinstance(item, dict) and item.get("asset") == "USDT"
+        ]
+        if len(matches) != 1:
+            raise RuntimeError("BingX USDT account balance is unavailable")
+        balance_data = matches[0]
         if not isinstance(position_data, list):
             raise RuntimeError("BingX positions response is unavailable")
         if not isinstance(order_data, list):
@@ -555,18 +565,29 @@ class LiveTradingEngine:
                 reconciled=True,
                 error_type="MARKET_DATA_UNAVAILABLE",
             )
-            self.state.set_operating_status("AUTH_BLOCKED")
+            control = self.state.operating_state()
+            if control["status"] != "STOPPING":
+                self.state.set_operating_status("AUTH_BLOCKED")
             raise RuntimeError("READY rejected: verified market data is unavailable")
 
         self.ready = True
+        control = self.state.operating_state()
+        if control["emergency_halt"]:
+            operating_status = "HALTED"
+        elif control["desired_state"] == "RUNNING":
+            operating_status = "READY"
+        elif control["status"] == "STOPPING":
+            operating_status = "STOPPING"
+        else:
+            operating_status = "STOPPED"
         self.state.record_engine_health(
-            "READY",
+            operating_status,
             exchange="PRODUCTION",
             market_data=market_health,
             reconciled=True,
             scan_completed=True,
         )
-        self.state.set_operating_status("READY")
+        self.state.set_operating_status(operating_status)
         return {
             "server_time_ms": server_time,
             "account": account,
@@ -616,8 +637,27 @@ class LiveTradingEngine:
                 "timestamp": time.time(),
                 "mode": "LIVE",
                 "status": "RECONCILIATION_ERROR",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
                 "live_trading_enabled": True,
+            }
+
+        if not LIVE_ENTRY_VERIFIED:
+            self.state.set_emergency_halt(
+                True,
+                "Live entry disabled: risk and protection lifecycle not verified",
+            )
+            self.state.record_engine_health(
+                "HALTED",
+                exchange="PRODUCTION",
+                market_data="UNAVAILABLE",
+                error_type="LIVE_ENTRY_UNVERIFIED",
+            )
+            return {
+                "timestamp": time.time(),
+                "mode": "LIVE",
+                "status": "HALTED",
+                "reason": "Live entry disabled: risk and protection lifecycle not verified",
+                "live_trading_enabled": False,
             }
 
         snapshot = self.state.live_snapshot()
@@ -723,7 +763,7 @@ class LiveTradingEngine:
                     "symbol": symbol,
                     "mode": "LIVE",
                     "status": "SCAN_ERROR",
-                    "error": str(exc),
+                    "error_type": type(exc).__name__,
                     "live_order_submitted": False,
                 })
 
@@ -1071,7 +1111,7 @@ class LiveTradingEngine:
             print(json.dumps({
                 "mode": "LIVE",
                 "status": "LIVE CONFIGURED — AUTHENTICATION BLOCKED",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
             while True:
                 time.sleep(30)
@@ -1086,10 +1126,13 @@ class LiveTradingEngine:
         while True:
             control = self.state.operating_state()
             if control["desired_state"] == "STOPPED":
-                self._shutdown_positions()
-                self.state.set_operating_status("STOPPED")
+                if control["status"] == "STOPPING":
+                    self._shutdown_positions()
+                    if not self.state.operating_state()["emergency_halt"]:
+                        self.state.set_operating_status("STOPPED")
                 self.state.record_engine_health(
-                    "STOPPED",
+                    "HALTED" if self.state.operating_state()["emergency_halt"]
+                    else "STOPPED",
                     exchange="PRODUCTION",
                     market_data="NOT_OBSERVED",
                 )
@@ -1113,7 +1156,7 @@ class LiveTradingEngine:
                 print(json.dumps({
                     "mode": "LIVE",
                     "status": "HALTED",
-                    "error": str(exc),
+                    "error_type": type(exc).__name__,
                 }), file=sys.stderr, flush=True)
             time.sleep(interval)
 
@@ -1132,7 +1175,7 @@ class LiveTradingEngine:
             print(json.dumps({
                 "mode": "LIVE",
                 "status": "PRIVATE_STREAM_ERROR",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
 
     def _shutdown_positions(self):
@@ -1162,7 +1205,7 @@ class LiveTradingEngine:
             print(json.dumps({
                 "mode": "LIVE",
                 "event": "STOP_CANCEL_ERROR",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
 
         if cancellation_failed:
@@ -1201,7 +1244,7 @@ class LiveTradingEngine:
             print(json.dumps({
                 "mode": "LIVE",
                 "event": "STOP_POSITION_ERROR",
-                "error": str(exc),
+                "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
 
 

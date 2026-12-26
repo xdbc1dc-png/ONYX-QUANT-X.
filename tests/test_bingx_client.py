@@ -2,6 +2,9 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
+import tempfile
+import traceback
 import unittest
 import urllib.error
 from unittest.mock import patch
@@ -14,6 +17,7 @@ from onyx_quantx.bingx_client import (
     BingXError,
     BingXOutcomeUnknown,
 )
+from onyx_quantx.exchange_state import ExchangeStateStore
 
 
 class FakeResponse:
@@ -66,6 +70,63 @@ class BingXClientTests(unittest.TestCase):
         with patch.dict(os.environ, {"BINGX_API_KEY": "", "BINGX_API_SECRET": ""}):
             with self.assertRaisesRegex(RuntimeError, "AUTHENTICATION BLOCKED"):
                 BingXClient()
+
+    def test_api_error_does_not_expose_exchange_message_or_transport_details(self):
+        private = "example-sensitive-value"
+        client = self._client(QueueOpener(response({
+            "code": 100001, "msg": private,
+        })))
+        client._last_time_sync = 1000.0
+        with self.assertRaises(BingXAPIError) as error:
+            client.account_balance()
+        self.assertNotIn(private, "".join(traceback.format_exception(error.exception)))
+
+        client = self._client(QueueOpener(
+            urllib.error.URLError(private),
+            urllib.error.URLError(private),
+            urllib.error.URLError(private),
+        ))
+        client._last_time_sync = 1000.0
+        with self.assertRaises(BingXError) as error:
+            client.account_balance()
+        self.assertNotIn(private, "".join(traceback.format_exception(error.exception)))
+
+    def test_exchange_data_redacts_credentials_and_sensitive_fields(self):
+        client = self._client(QueueOpener(response({
+            "code": 0,
+            "data": {"apiSecret": "other", "nested": ["key secret"]},
+        })))
+        payload = client.contracts()
+        self.assertNotIn("key secret", json.dumps(payload))
+        self.assertNotIn("other", json.dumps(payload))
+
+    def test_redacted_exchange_data_stays_out_of_database(self):
+        private_key = "example-test-private-key"
+        private_secret = "example-test-private-secret"
+        client = BingXClient(
+            private_key, private_secret,
+            opener=QueueOpener(response({
+                "code": 0,
+                "data": [{
+                    "symbol": "BTC-USDT", "side": "BUY", "positionSide": "BOTH",
+                    "type": "LIMIT", "origQty": "1", "executedQty": "0",
+                    "price": "10", "status": "NEW", "orderId": "123",
+                    "message": f"{private_key} {private_secret}",
+                }],
+            })),
+        )
+        client._last_time_sync = client._clock()
+        orders = client.open_orders()["data"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/state.db"
+            store = ExchangeStateStore(path)
+            store.reconcile_open_orders(orders)
+            with sqlite3.connect(path) as db:
+                raw = db.execute(
+                    "SELECT raw_response FROM live_open_orders"
+                ).fetchone()[0]
+            self.assertNotIn(private_key, raw)
+            self.assertNotIn(private_secret, raw)
 
     def test_only_official_base_urls_are_accepted(self):
         with self.assertRaisesRegex(ValueError, "official BingX"):
@@ -243,7 +304,7 @@ class BingXClientTests(unittest.TestCase):
 
     def test_listen_key_endpoints_use_api_key_header_without_hmac(self):
         opener = QueueOpener(
-            response({"listenKey": "safe-test-key"}),
+            response({"listenKey": "safe-test-listener"}),
             FakeResponse(b"", status=200),
             FakeResponse(b"", status=200),
         )
@@ -251,7 +312,7 @@ class BingXClientTests(unittest.TestCase):
         key = client.create_listen_key()
         client.keep_listen_key_alive(key)
         client.delete_listen_key(key)
-        self.assertEqual(key, "safe-test-key")
+        self.assertEqual(key, "safe-test-listener")
         self.assertEqual(
             [request.get_method() for request, _ in opener.requests],
             ["POST", "PUT", "DELETE"],

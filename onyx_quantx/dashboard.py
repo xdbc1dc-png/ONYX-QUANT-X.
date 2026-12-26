@@ -22,6 +22,13 @@ broker = None
 live_state = None
 
 
+def _public_row(row):
+    return {
+        key: value for key, value in row.items()
+        if key not in {"raw_response", "raw_intent", "details"}
+    }
+
+
 def _loopback(host):
     if host.lower() == "localhost":
         return True
@@ -41,7 +48,8 @@ def validate_binding(host, token):
 
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print("[dashboard]", fmt % args)
+        # Do not log request targets, which may contain sensitive query strings.
+        return
 
     def send_data(self, data, content_type, status=200):
         body = data if isinstance(data, bytes) else data.encode()
@@ -124,13 +132,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         }
                     state = {
                         "account": account_view,
-                        "trades": live["executions"],
-                        "executions": live["executions"],
-                        "open_orders": live["open_orders"],
+                        "trades": [_public_row(row) for row in live["executions"]],
+                        "executions": [_public_row(row) for row in live["executions"]],
+                        "open_orders": [_public_row(row) for row in live["open_orders"]],
                         "income": live["income"],
-                        "positions": live["positions"],
-                        "protections": live["protections"],
-                        "events": live["audit_events"],
+                        "positions": [_public_row(row) for row in live["positions"]],
+                        "protections": [_public_row(row) for row in live["protections"]],
+                        "events": [_public_row(row) for row in live["audit_events"]],
                         "operating_state": live_state.operating_state(),
                         "health": live_state.engine_health(),
                         "mode": "LIVE",

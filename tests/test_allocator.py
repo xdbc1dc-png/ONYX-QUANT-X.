@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 
 from onyx_quantx.risk import (
     FuturesRiskLimits,
@@ -31,7 +32,7 @@ class AllocatorTests(unittest.TestCase):
             limits=limits,
         )
         self.assertTrue(approved["allowed"])
-        self.assertAlmostEqual(approved["required_margin"], 3.2)
+        self.assertEqual(approved["required_margin"], Decimal("3.2"))
 
     def test_futures_risk_rejects_stale_disconnected_and_exhausted_margin(self):
         base = {
@@ -177,9 +178,9 @@ class AllocatorTests(unittest.TestCase):
             minimum_notional=5,
         )
         self.assertTrue(result["allowed"])
-        self.assertAlmostEqual(result["notional"], 10.0)
-        self.assertAlmostEqual(result["quantity"], 0.001)
-        self.assertAlmostEqual(result["required_margin"], 2.0)
+        self.assertEqual(result["notional"], Decimal(10))
+        self.assertEqual(result["quantity"], Decimal("0.001"))
+        self.assertEqual(result["required_margin"], Decimal(2))
 
         exhausted = size_futures_order(
             equity=100,
@@ -198,6 +199,61 @@ class AllocatorTests(unittest.TestCase):
             exhausted["reason"],
             "below exchange minimum notional or available capital",
         )
+
+    def test_futures_sizes_compound_with_decimal_equity(self):
+        sizes = [
+            size_futures_order(
+                equity=Decimal(equity), available_margin=Decimal(equity),
+                reserved_margin=Decimal(0), price=Decimal(10),
+                stop_distance=Decimal("0.1"), leverage=Decimal(2),
+                current_exposure=Decimal(0), quantity_step=Decimal("0.001"),
+                minimum_quantity=Decimal("0.001"), minimum_notional=Decimal(5),
+            )["notional"]
+            for equity in ("100", "160", "80")
+        ]
+        self.assertEqual(sizes, [Decimal(10), Decimal(16), Decimal(8)])
+        self.assertTrue(all(isinstance(value, Decimal) for value in sizes))
+
+    def test_futures_size_accounts_for_entry_fee_and_minimum_floor(self):
+        base = {
+            "equity": 100, "available_margin": "3", "reserved_margin": 0, "price": 10,
+            "stop_distance": "0.1", "leverage": 2, "current_exposure": 0,
+            "quantity_step": "0.001", "minimum_quantity": "0.001",
+            "minimum_notional": "1",
+        }
+        sized = size_futures_order(**base)
+        self.assertTrue(sized["allowed"])
+        self.assertLessEqual(
+            sized["required_margin"] + sized["notional"] * Decimal("0.001"),
+            Decimal(3),
+        )
+        base["available_margin"] = "2"
+        self.assertFalse(size_futures_order(**base)["allowed"])
+
+    def test_futures_risk_rejects_negative_or_missing_reference_inputs(self):
+        base = {
+            "equity": 100, "available_margin": 100, "reserved_margin": 0,
+            "proposed_notional": 10, "leverage": 2, "spread_bps": 1,
+            "liquidity_usd": 2_000_000, "data_age_seconds": 1,
+            "exchange_connected": True, "open_position_count": 0,
+            "current_exposure": 0, "correlated_exposure": 0,
+            "day_start_equity": 100, "peak_equity": 100,
+        }
+        for field in (
+            "spread_bps", "liquidity_usd", "data_age_seconds",
+            "open_position_count", "current_exposure", "correlated_exposure",
+            "day_start_equity", "peak_equity",
+        ):
+            with self.subTest(field=field):
+                self.assertFalse(validate_futures_order(
+                    **{**base, field: -1}
+                )["allowed"])
+        self.assertFalse(validate_futures_order(
+            **{**base, "proposed_notional": 4}
+        )["allowed"])
+        self.assertFalse(validate_futures_order(
+            **{**base, "exchange_connected": "yes"}
+        )["allowed"])
 
 
 if __name__ == "__main__":

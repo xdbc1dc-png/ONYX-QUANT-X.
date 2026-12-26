@@ -24,6 +24,18 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(first["client_order_id"], "onyx-1")
         self.assertEqual(dict(duplicate), dict(first))
 
+    def test_engine_restart_disarms_running_state_without_clearing_halt(self):
+        self.store.request_operating_state("RUNNING")
+        self.store.stop_on_engine_start()
+        state = self.store.operating_state()
+        self.assertEqual(state["desired_state"], "STOPPED")
+        self.assertEqual(state["status"], "STOPPING")
+        self.store.set_emergency_halt(True, "test halt")
+        self.store.stop_on_engine_start()
+        state = self.store.operating_state()
+        self.assertEqual(state["status"], "HALTED")
+        self.assertEqual(state["emergency_halt"], 1)
+
     def test_order_state_transition_is_persisted(self):
         self.store.create_order(
             "onyx-2", "ETH/USDT:USDT", "sell", "limit", "0.1", "3000"

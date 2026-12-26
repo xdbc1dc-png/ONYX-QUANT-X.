@@ -1,5 +1,10 @@
 # ONYX QUANT-X final acceptance report
 
+> **Superseded:** The production-readiness and verification claims below are
+> not established. Authenticated BingX demo and production testing did not
+> occur, and live execution and protection require independent validation.
+> See `docs/DEPLOYMENT.md` for current credential and demo-check instructions.
+
 **Report date:** 2026-12-26
 **Branch:** `copilot/onyx-production-live`
 **Release target:** `0.6.0`

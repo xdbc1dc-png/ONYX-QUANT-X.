@@ -6,6 +6,7 @@
 *.key
 *secret*
 *credential*
+!deploy/setup-credentials.sh
 
 # Databases and SQLite files
 *.db

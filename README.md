@@ -1,17 +1,21 @@
 # ONYX QUANT-X
 
-ONYX QUANT-X is a BingX-only USDT perpetual futures trading platform for
-authenticated production use. Startup defaults to explicit-paper mode. Live
-mode requires `TRADING_MODE=LIVE`. The default
-REST target is `https://open-api.bingx.com`; demo/VST mode is never used as a
-production fallback.
+ONYX QUANT-X is a BingX USDT perpetual futures trading project. Startup defaults
+to PAPER. Live mode requires explicit configuration and a fresh START after
+each engine restart. The implementation is not certified for production.
 
-Paper mode remains available only through an explicit `TRADING_MODE=PAPER`
-configuration for research and testing.
+The read-only demo preflight uses the BingX VST host; the live engine does not
+support autonomous demo trading.
+
+**Live entries are blocked in this revision.** The risk gate, order protection
+and recovery path are not yet integrated and demo-verified. A START request in
+LIVE mode triggers a persistent halt instead of submitting an entry. This does
+not manage or close existing positions; inspect those on BingX.
 
 ## Live safety
 
-- Credentials come only from `BINGX_API_KEY` and `BINGX_API_SECRET`.
+- Systemd loads `BINGX_API_KEY` and `BINGX_API_SECRET` for the engine from
+  `/etc/onyx-quantx/credentials.env`, not from the dashboard.
 - Missing or invalid credentials produce `LIVE CONFIGURED — AUTHENTICATION
   BLOCKED`; they never start a paper engine.
 - START performs authenticated account, position, open-order, contract,
@@ -20,9 +24,8 @@ configuration for research and testing.
 - Order writes are not blindly retried. Ambiguous transport outcomes are
   reconciled by client order ID/exchange order ID.
 - Entry orders use the central risk engine and verified quantity precision.
-- Live entries install exchange-side stop-loss and take-profit reduce-only
-  protective orders. If either cannot be confirmed, the persistent emergency
-  halt prevents new entries.
+- Protection and order handling require further authenticated demo verification
+  before any production use.
 - STOP blocks entries, cancels outstanding entry orders, and either flattens
   positions or preserves them according to `LIVE_STOP_POSITION_POLICY`.
 - Dashboard closure does not stop the engine service.
@@ -40,14 +43,13 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-Install credentials through a root-owned environment file or secret manager,
-with mode `0600`. Never put credentials in source, Git, logs or command
+Install credentials in `/etc/onyx-quantx/credentials.env`, owned by root with
+mode `0600`. Never put credentials in source, Git, logs or command
 history. Give the BingX key read permission, Professional Futures Trading
 permission, and an IP whitelist when supported; do not grant withdrawal or
 unnecessary transfer permissions.
 
-Copy `.env.example` to the protected server environment location and set
-the credential values without committing it.
+See `docs/DEPLOYMENT.md` for local-only credential entry and demo preflight.
 
 Run:
 
@@ -83,7 +85,6 @@ The systemd units in `deploy/systemd/` run the engine and dashboard as an
 unprivileged user and preserve the database under `/var/lib/onyx-quantx`.
 See `docs/DEPLOYMENT.md` for Ubuntu installation and rollback procedures.
 
-Production activation is not claimed until credentials authenticate, account
-and market data are read, and a real protected order acknowledgement is
-observed. Without server credentials or external network access, the remaining
-external action is secure credential injection and operator START.
+Demo and production authentication and order lifecycles have not been verified.
+Do not activate live trading until independent safety and exchange testing is
+complete.
