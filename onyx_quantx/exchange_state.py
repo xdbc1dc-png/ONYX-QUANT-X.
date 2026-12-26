@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 ORDER_STATES = {
@@ -198,8 +199,68 @@ class ExchangeStateStore:
                     occurred_at REAL NOT NULL,
                     raw_response TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS live_protection_orders (
+                    exchange_order_id TEXT PRIMARY KEY,
+                    client_order_id TEXT,
+                    parent_client_order_id TEXT,
+                    symbol TEXT NOT NULL,
+                    protection_type TEXT NOT NULL
+                        CHECK(protection_type IN ('STOP_LOSS','TAKE_PROFIT')),
+                    side TEXT NOT NULL,
+                    quantity TEXT NOT NULL,
+                    trigger_price TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    verified INTEGER NOT NULL DEFAULT 0,
+                    updated_at REAL NOT NULL,
+                    raw_response TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS live_audit_events (
+                    event_id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    symbol TEXT,
+                    details TEXT NOT NULL,
+                    occurred_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS live_strategy_signals (
+                    signal_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    strategy TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    score REAL,
+                    stop_distance TEXT,
+                    details TEXT NOT NULL,
+                    occurred_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS live_risk_decisions (
+                    decision_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    allowed INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    equity TEXT,
+                    available_margin TEXT,
+                    reserved_margin TEXT,
+                    proposed_notional TEXT,
+                    required_margin TEXT,
+                    details TEXT NOT NULL,
+                    occurred_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at REAL NOT NULL,
+                    description TEXT NOT NULL
+                );
             """)
             now = time.time()
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations "
+                "(version,applied_at,description) VALUES(1,?,?)",
+                (now, "initial exchange state and protection schema"),
+            )
             db.execute(
                 "INSERT OR IGNORE INTO live_operating_control "
                 "(singleton,desired_state,status,updated_at) "
@@ -665,6 +726,95 @@ class ExchangeStateStore:
                 )
             return True
 
+    def save_protection_order(
+        self, exchange_order_id, protection_type, symbol, side,
+        quantity, trigger_price, status="ACKNOWLEDGED", *,
+        client_order_id=None, parent_client_order_id=None,
+        verified=False, raw_response=None,
+    ):
+        if protection_type not in {"STOP_LOSS", "TAKE_PROFIT"}:
+            raise ValueError("invalid protection type")
+        if exchange_order_id in (None, ""):
+            raise ValueError("protection exchange order ID is required")
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT INTO live_protection_orders "
+                "(exchange_order_id,client_order_id,parent_client_order_id,"
+                "symbol,protection_type,side,quantity,trigger_price,status,"
+                "verified,updated_at,raw_response) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(exchange_order_id) DO UPDATE SET "
+                "status=excluded.status,verified=excluded.verified,"
+                "quantity=excluded.quantity,trigger_price=excluded.trigger_price,"
+                "updated_at=excluded.updated_at,"
+                "raw_response=excluded.raw_response",
+                (
+                    str(exchange_order_id), client_order_id,
+                    parent_client_order_id, symbol, protection_type, side,
+                    str(quantity), str(trigger_price), status,
+                    int(bool(verified)), now,
+                    json.dumps(raw_response, default=str)
+                    if raw_response is not None else "{}",
+                ),
+            )
+
+    def record_risk_decision(
+        self, decision_id, symbol, allowed, reason, *, equity=None,
+        available_margin=None, reserved_margin=None,
+        proposed_notional=None, required_margin=None, details=None,
+    ):
+        now = time.time()
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO live_risk_decisions "
+                "(decision_id,symbol,allowed,reason,equity,available_margin,"
+                "reserved_margin,proposed_notional,required_margin,details,"
+                "occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    decision_id, symbol, int(bool(allowed)), reason,
+                    None if equity is None else str(equity),
+                    None if available_margin is None else str(available_margin),
+                    None if reserved_margin is None else str(reserved_margin),
+                    None if proposed_notional is None else str(proposed_notional),
+                    None if required_margin is None else str(required_margin),
+                    json.dumps(details or {}, default=str),
+                    now,
+                ),
+            )
+
+    def record_strategy_signal(
+        self, signal_id, symbol, strategy, side, score=None,
+        stop_distance=None, details=None,
+    ):
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO live_strategy_signals "
+                "(signal_id,symbol,strategy,side,score,stop_distance,details,"
+                "occurred_at) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    signal_id, symbol, strategy, side, score,
+                    None if stop_distance is None else str(stop_distance),
+                    json.dumps(details or {}, default=str, sort_keys=True),
+                    time.time(),
+                ),
+            )
+
+    def record_audit_event(self, event_type, symbol=None, details=None):
+        event_id = uuid.uuid4().hex
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO live_audit_events "
+                "(event_id,event_type,symbol,details,occurred_at) "
+                "VALUES(?,?,?,?,?)",
+                (
+                    event_id, event_type, symbol,
+                    json.dumps(details or {}, default=str, sort_keys=True),
+                    time.time(),
+                ),
+            )
+
     def request_operating_state(self, desired_state):
         if desired_state not in {"RUNNING", "STOPPED"}:
             raise ValueError("desired state must be RUNNING or STOPPED")
@@ -775,6 +925,15 @@ class ExchangeStateStore:
                 "SELECT * FROM live_execution_ledger "
                 "ORDER BY occurred_at DESC LIMIT 100"
             ).fetchall()
+            protections = db.execute(
+                "SELECT * FROM live_protection_orders "
+                "WHERE status NOT IN ('CANCELLED','REJECTED','EXPIRED') "
+                "ORDER BY updated_at DESC"
+            ).fetchall()
+            audits = db.execute(
+                "SELECT * FROM live_audit_events "
+                "ORDER BY occurred_at DESC LIMIT 100"
+            ).fetchall()
             return {
                 "account": dict(account) if account else None,
                 "positions": [dict(row) for row in positions],
@@ -782,4 +941,6 @@ class ExchangeStateStore:
                 "open_orders": [dict(row) for row in open_orders],
                 "income": [dict(row) for row in income],
                 "executions": [dict(row) for row in executions],
+                "protections": [dict(row) for row in protections],
+                "audit_events": [dict(row) for row in audits],
             }

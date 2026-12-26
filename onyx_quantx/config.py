@@ -8,7 +8,7 @@ from .bingx_client import PRODUCTION_BASE_URL
 @dataclass(frozen=True)
 class Config:
     mode: str = field(
-        default_factory=lambda: os.getenv("TRADING_MODE", "LIVE").strip().upper()
+        default_factory=lambda: os.getenv("TRADING_MODE", "PAPER").strip().upper()
     )
     starting_cash_usd: float = field(
         default_factory=lambda: float(os.getenv("PAPER_START_USD", "100"))
@@ -31,7 +31,7 @@ class Config:
     )
     live_trading_enabled: bool = field(
         default_factory=lambda:
-        os.getenv("LIVE_TRADING_ENABLED", "true").strip().lower() == "true"
+        os.getenv("LIVE_TRADING_ENABLED", "false").strip().lower() == "true"
     )
     bingx_demo_mode: bool = field(
         default_factory=lambda:
@@ -42,20 +42,32 @@ class Config:
             "BINGX_BASE_URL", PRODUCTION_BASE_URL
         ).strip()
     )
+    live_leverage: int = field(
+        default_factory=lambda: int(os.getenv("LIVE_LEVERAGE", "5"))
+    )
+    live_margin_mode: str = field(
+        default_factory=lambda: os.getenv(
+            "LIVE_MARGIN_MODE", "ISOLATED"
+        ).strip().upper()
+    )
 
     def validate(self):
         mode = self.mode.strip().upper()
         if mode not in {"PAPER", "LIVE"}:
             raise RuntimeError("TRADING_MODE must be LIVE or PAPER.")
         if mode == "LIVE":
-            if not self.live_trading_enabled:
-                raise RuntimeError("Live trading is disabled.")
             if self.bingx_demo_mode:
                 raise RuntimeError("Live trading cannot use BingX demo mode.")
+            if not self.live_trading_enabled:
+                raise RuntimeError("Live trading is disabled.")
             if self.bingx_base_url != PRODUCTION_BASE_URL:
                 raise RuntimeError(
                     "LIVE mode requires BINGX_BASE_URL=https://open-api.bingx.com"
                 )
+            if isinstance(self.live_leverage, bool) or not 1 <= self.live_leverage <= 125:
+                raise ValueError("LIVE_LEVERAGE must be between 1 and 125")
+            if self.live_margin_mode not in {"CROSSED", "ISOLATED"}:
+                raise ValueError("LIVE_MARGIN_MODE must be CROSSED or ISOLATED")
         if (
             mode == "PAPER"
             and (

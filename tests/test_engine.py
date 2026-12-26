@@ -1,7 +1,12 @@
 import unittest
 from unittest.mock import patch
 
-from onyx_quantx.engine import TIMEFRAMES, PaperTradingEngine, candle_frame
+from onyx_quantx.engine import (
+    TIMEFRAMES,
+    LiveTradingEngine,
+    PaperTradingEngine,
+    candle_frame,
+)
 
 
 class CandleFrameTests(unittest.TestCase):
@@ -80,6 +85,17 @@ class EngineHealthTests(unittest.TestCase):
             }),
             "HEALTHY",
         )
+
+    def test_live_filled_quantity_requires_exchange_fill_data(self):
+        self.assertEqual(
+            str(LiveTradingEngine._filled_quantity({
+                "response": {"data": {"executedQty": "0.001"}}
+            })),
+            "0.001",
+        )
+        self.assertIsNone(LiveTradingEngine._filled_quantity({
+            "response": {"data": {}}
+        }))
 
 
 if __name__ == "__main__":
