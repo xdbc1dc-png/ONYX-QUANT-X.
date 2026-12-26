@@ -1,7 +1,8 @@
 # Security and operating boundary
 
-- **Paper trading only.** There is no authenticated/private exchange endpoint,
-  credential manager, live execution gateway or real order-submission function.
+- **Paper trading only.** The application currently uses BingX public market
+  data only. There is no credential manager, authenticated account endpoint,
+  live execution gateway or real order-submission function.
 - Never store exchange secrets in source, terminal history, screenshots, logs
   or the SQLite trading database. Do not add credentials to this project.
 - The dashboard binds to loopback by default. Remote binding requires an

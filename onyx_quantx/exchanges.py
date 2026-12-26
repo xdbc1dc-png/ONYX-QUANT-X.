@@ -1,4 +1,4 @@
-"""Public market-data adapters only. No private endpoints or order methods."""
+"""BingX USDT perpetual market-data adapter."""
 import math
 import time
 
@@ -29,15 +29,17 @@ def _number(value, label, *, allow_zero=False):
 
 class Venue:
     def __init__(self, name, timeout_ms=12_000):
-        if name not in {"coinbase", "bingx"}:
-            raise ValueError("unsupported venue")
+        if name != "bingx":
+            raise ValueError("only BingX USDT perpetual markets are supported")
         if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms <= 0:
             raise ValueError("timeout_ms must be a positive integer")
         self.name = name
         self.client = getattr(ccxt, name)({
             "enableRateLimit": True,
             "timeout": timeout_ms,
+            "options": {"defaultType": "swap"},
         })
+        self._markets = None
 
     def _call(self, method, *args, **kwargs):
         operation = getattr(self.client, method)
@@ -51,7 +53,66 @@ class Venue:
                 time.sleep(0.25 * (2 ** attempt))
 
     def markets(self):
-        return self._call("load_markets")
+        if self._markets is None:
+            self._markets = self._call("load_markets")
+        return self._markets
+
+    def perpetual_symbols(self):
+        """Discover active linear USDT-settled perpetuals from exchange metadata."""
+        markets = self.markets()
+        return sorted(
+            symbol for symbol, market in markets.items()
+            if market.get("active") is not False
+            and market.get("swap") is True
+            and market.get("linear") is True
+            and market.get("settle") == "USDT"
+        )
+
+    def scan_perpetuals(self, min_quote_volume=1_000_000, max_spread_bps=20):
+        """Rank liquid active contracts by 24-hour move and executable spread."""
+        if not math.isfinite(float(min_quote_volume)) or min_quote_volume < 0:
+            raise ValueError("min_quote_volume must be finite and nonnegative")
+        if not math.isfinite(float(max_spread_bps)) or max_spread_bps <= 0:
+            raise ValueError("max_spread_bps must be finite and positive")
+
+        symbols = self.perpetual_symbols()
+        if not symbols:
+            return []
+        tickers = self._call("fetch_tickers", symbols)
+        ranked = []
+        for symbol in symbols:
+            ticker = tickers.get(symbol) or {}
+            try:
+                bid = _number(ticker.get("bid"), "best bid")
+                ask = _number(ticker.get("ask"), "best ask")
+                quote_volume = _number(
+                    ticker.get("quoteVolume"), "24-hour quote volume",
+                    allow_zero=True,
+                )
+                change_pct = float(ticker.get("percentage"))
+                if not math.isfinite(change_pct) or ask < bid:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            spread_bps = (ask / bid - 1) * 10_000
+            if quote_volume < min_quote_volume or spread_bps > max_spread_bps:
+                continue
+            ranked.append({
+                "symbol": symbol,
+                "change_24h_pct": change_pct,
+                "quote_volume_24h": quote_volume,
+                "spread_bps": spread_bps,
+                "bid": bid,
+                "ask": ask,
+            })
+        return sorted(
+            ranked,
+            key=lambda market: (
+                market["quote_volume_24h"],
+                abs(market["change_24h_pct"]),
+            ),
+            reverse=True,
+        )
 
     def snapshot(self, symbol, timeframe="1m", limit=120):
         if timeframe not in TIMEFRAME_MS:

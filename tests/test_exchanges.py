@@ -77,6 +77,71 @@ class ExchangeAdapterTests(unittest.TestCase):
             self.assertEqual(venue._call("ping"), "ok")
         self.assertEqual(len(calls), 2)
 
+    def test_only_bingx_is_supported(self):
+        with self.assertRaisesRegex(ValueError, "only BingX"):
+            Venue("coinbase")
+
+    def test_perpetual_universe_requires_active_linear_usdt_swap(self):
+        venue = object.__new__(Venue)
+        venue._markets = {
+            "BTC/USDT:USDT": {
+                "active": True, "swap": True, "linear": True, "settle": "USDT",
+            },
+            "BTC/USDT": {
+                "active": True, "spot": True, "swap": False, "settle": None,
+            },
+            "BTC/USD:BTC": {
+                "active": True, "swap": True, "linear": False, "settle": "BTC",
+            },
+            "OLD/USDT:USDT": {
+                "active": False, "swap": True, "linear": True, "settle": "USDT",
+            },
+        }
+        self.assertEqual(venue.perpetual_symbols(), ["BTC/USDT:USDT"])
+
+    def test_market_scan_filters_illiquid_and_wide_spread_contracts(self):
+        venue = object.__new__(Venue)
+        venue._markets = {
+            "BTC/USDT:USDT": {
+                "active": True, "swap": True, "linear": True, "settle": "USDT",
+            },
+            "ETH/USDT:USDT": {
+                "active": True, "swap": True, "linear": True, "settle": "USDT",
+            },
+            "THIN/USDT:USDT": {
+                "active": True, "swap": True, "linear": True, "settle": "USDT",
+            },
+        }
+
+        class Client:
+            def fetch_tickers(self, symbols):
+                self.symbols = symbols
+                return {
+                    "BTC/USDT:USDT": {
+                        "bid": 99.99, "ask": 100, "quoteVolume": 10_000_000,
+                        "percentage": 4,
+                    },
+                    "ETH/USDT:USDT": {
+                        "bid": 99, "ask": 100, "quoteVolume": 5_000_000,
+                        "percentage": -7,
+                    },
+                    "THIN/USDT:USDT": {
+                        "bid": 99.99, "ask": 100, "quoteVolume": 500_000,
+                        "percentage": 30,
+                    },
+                }
+
+        venue.client = Client()
+        ranked = venue.scan_perpetuals()
+        self.assertEqual(
+            [market["symbol"] for market in ranked],
+            ["BTC/USDT:USDT"],
+        )
+        self.assertEqual(
+            venue.client.symbols,
+            ["BTC/USDT:USDT", "ETH/USDT:USDT", "THIN/USDT:USDT"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

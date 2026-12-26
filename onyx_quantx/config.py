@@ -10,7 +10,7 @@ class Config:
     )
     symbols: tuple = field(default_factory=lambda: tuple(
         symbol.strip()
-        for symbol in os.getenv("SYMBOLS", "BTC/USDT,ETH/USDT").split(",")
+        for symbol in os.getenv("SYMBOLS", "").split(",")
         if symbol.strip()
     ))
     db_path: str = field(
@@ -28,8 +28,6 @@ class Config:
             raise RuntimeError("Live trading is disabled.")
         if not math.isfinite(self.starting_cash_usd) or self.starting_cash_usd <= 0:
             raise ValueError("PAPER_START_USD must be positive and finite")
-        if not self.symbols:
-            raise ValueError("At least one trading symbol is required")
         if not math.isfinite(self.scan_interval) or self.scan_interval < 5:
             raise ValueError("Scan interval must be at least 5 seconds")
         if not math.isfinite(self.cooldown_seconds) or self.cooldown_seconds < 0:

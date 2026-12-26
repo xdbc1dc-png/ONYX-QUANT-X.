@@ -10,7 +10,7 @@ from .strategies import momentum
 
 def main():
     parser = argparse.ArgumentParser(description="ONYX QUANT-X paper trading engine")
-    parser.add_argument("--venue", choices=["coinbase", "bingx"], default="bingx")
+    parser.add_argument("--venue", choices=["bingx"], default="bingx")
     parser.add_argument("--symbols", default=",".join(CFG.symbols))
     parser.add_argument("--once", action="store_true", help="Run one scan and exit")
     parser.add_argument(

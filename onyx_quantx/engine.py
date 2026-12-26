@@ -101,7 +101,42 @@ class PaperTradingEngine:
 
         # First collect market data and manage any existing positions.
         market_data = {}
-        for symbol in self.symbols:
+        try:
+            available_symbols = set(self.venue.perpetual_symbols())
+            if self.symbols:
+                invalid_symbols = sorted(set(self.symbols) - available_symbols)
+                if invalid_symbols:
+                    results.append({
+                        "mode": "PAPER",
+                        "status": "UNSUPPORTED_SYMBOLS",
+                        "symbols": invalid_symbols,
+                        "reason": "Not active BingX linear USDT perpetual contracts",
+                    })
+                scan = [
+                    {"symbol": symbol}
+                    for symbol in self.symbols
+                    if symbol in available_symbols
+                ]
+            else:
+                scan = self.venue.scan_perpetuals()[:50]
+            active_symbols = sorted({
+                item["symbol"] for item in scan
+            } | {
+                position["symbol"]
+                for position in self.broker.snapshot()["open_positions"]
+            })
+        except Exception as exc:
+            active_symbols = [
+                position["symbol"]
+                for position in self.broker.snapshot()["open_positions"]
+            ]
+            results.append({
+                "mode": "PAPER",
+                "status": "UNIVERSE_SCAN_ERROR",
+                "error": str(exc),
+            })
+
+        for symbol in active_symbols:
             try:
                 self._ensure_markets()
                 snap, frames = self._frames(symbol)

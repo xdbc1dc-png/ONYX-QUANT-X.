@@ -28,19 +28,21 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-python -m onyx_quantx --venue bingx --symbols BTC/USDT,ETH/USDT --once
+python -m onyx_quantx --venue bingx --once
 ```
 
-The scanner supports public market-data access through the `coinbase` and
-`bingx` CCXT adapters. This does not verify perpetual-product availability or
-account eligibility. It currently runs one venue per engine instance; do not
-run multiple engine instances against one database as a substitute for a
-coordinated multi-venue allocator.
+The adapter is BingX-only and sets CCXT's market type to `swap`. With no
+`SYMBOLS` allowlist, the scanner discovers active linear USDT-settled
+perpetuals from exchange metadata and ranks ticker data by 24-hour quote
+volume and absolute price change, subject to volume and spread filters. This
+public market-data implementation does not establish private account
+eligibility or verify live derivatives execution. `SYMBOLS` can optionally
+restrict the scan.
 
 Configuration is environment-based: `TRADING_MODE` must be `paper`,
 `PAPER_START_USD` defaults to `100`, `PAPER_DB_PATH` selects the SQLite file,
-`SYMBOLS` selects markets, and scan interval/cooldown values are configurable.
-There are no API-key settings.
+`SYMBOLS` optionally allowlists markets, and scan interval/cooldown values are
+configurable. There are no API-key settings.
 
 ## Dashboard
 
@@ -89,18 +91,18 @@ review on pull requests and CodeQL analysis.
 
 ## Known limitations
 
-- The scanner is configured for one venue per engine instance and the current
-  position key is a symbol, not an exchange-symbol pair. A coordinated
-  multi-exchange allocator and venue-aware position identity are not yet
-  implemented.
+- The current position key is a symbol, not an exchange instrument identifier.
+  A coordinated portfolio allocator and instrument-level risk controls are
+  not implemented.
 - There is no automated historical-data downloader or independent
   out-of-sample strategy evidence; backtest utilities require caller-supplied
   historical candles and reproducible callbacks.
 - The paper simulator does not model perpetual contracts, leverage, margin,
   liquidation, partial fills, queue priority, market impact, funding, borrow
   costs or exchange-specific precision/minimums.
-- Dynamic perpetual-market discovery, multi-exchange allocation, and
-  exchange-symbol position identity are not implemented.
+- Market discovery and simple liquidity ranking use public BingX swap metadata
+  and tickers, but do not include funding/open-interest analysis,
+  exchange-verified profitability estimates or full market-regime ranking.
 - Live credential management, authenticated exchange sessions, a live
   execution gateway, persisted exchange order lifecycle and reconciliation
   are not implemented. Live trading is unavailable and must remain disabled.
