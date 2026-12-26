@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-final-ledger-update`
-**PR:** #20
-**Starting head:** `4eef7f48a652291137d746aa448cc1b12d6df6da`
+**Branch:** `copilot/onyx-vst-hardening`
+**Implementation PR:** #21 (dependent on #20)
+**Parent PR #20 head:** `4eef7f48a652291137d746aa448cc1b12d6df6da`
 **Updated:** 2026-12-26
 
 ## Preserved implementation
@@ -67,8 +67,9 @@
 
 ## Continuation
 
-PR #20 remains open as a draft against `main`. Run the owner-controlled VST
-runner only with demo credentials and a dedicated flat demo symbol/account.
-Then verify engine STOP/restart/START and deployment on the target Ubuntu host.
-Do not mark the project accepted or enable live entries until those external
-checks and hosted CI are complete.
+PR #20 remains open as a draft against `main`; repository rules blocked direct
+updates to its head branch, so implementation PR #21 is a draft based on PR #20.
+Run the owner-controlled VST runner only with demo credentials and a dedicated
+flat demo symbol/account. Then verify engine STOP/restart/START and deployment
+on the target Ubuntu host. Do not mark the project accepted or enable live
+entries until those external checks and hosted CI are complete.
