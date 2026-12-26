@@ -8,6 +8,8 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
+from contextlib import closing
 from pathlib import Path
 
 REQUIRED = {
@@ -75,11 +77,11 @@ def snapshot(source: Path, destination: Path) -> None:
     os.close(fd)
     temp = Path(temporary)
     try:
-        with connect_existing(source) as src:
+        with closing(connect_existing(source)) as src:
             src.execute("BEGIN")
             validate(src)
             before = inventory(src)
-            with sqlite3.connect(temp) as dst:
+            with closing(sqlite3.connect(temp)) as dst:
                 src.backup(dst)
                 validate(dst)
                 if inventory(dst) != before:
@@ -95,7 +97,7 @@ def snapshot(source: Path, destination: Path) -> None:
 def migrate(source: Path, destination: Path) -> None:
     snapshot(source, destination)
     try:
-        with connect_existing(source) as original:
+        with closing(connect_existing(source)) as original:
             validate(original)
             before = inventory(original)
         from onyx_quantx.exchange_state import ExchangeStateStore
@@ -103,13 +105,15 @@ def migrate(source: Path, destination: Path) -> None:
 
         PaperBroker(db_path=destination)
         ExchangeStateStore(destination)
-        with sqlite3.connect(destination) as db:
+        with closing(sqlite3.connect(destination)) as db:
+            db.execute("BEGIN IMMEDIATE")
             validate(db)
             after = inventory(db)
             for name, contents in before.items():
                 if after.get(name) != contents:
                     raise ValueError(f"migration changed existing table: {name}")
             # Move WAL contents into the standalone migration candidate.
+            db.commit()
             if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] != 0:
                 raise ValueError("migration checkpoint failed")
     except Exception:
@@ -121,7 +125,7 @@ def migrate(source: Path, destination: Path) -> None:
 
 
 def compare(source: Path, backup: Path) -> None:
-    with connect_existing(source) as src, connect_existing(backup) as dst:
+    with closing(connect_existing(source)) as src, closing(connect_existing(backup)) as dst:
         src.execute("BEGIN")
         dst.execute("BEGIN")
         validate(src)
@@ -130,15 +134,76 @@ def compare(source: Path, backup: Path) -> None:
             raise ValueError("source changed after backup; refusing cutover")
 
 
+def validate_runtime(db: sqlite3.Connection) -> None:
+    validate(db)
+    required = {
+        "operating_state": {"id", "desired_state", "status", "updated_at"},
+        "engine_health": {"id", "status", "market_data", "last_heartbeat"},
+    }
+    singleton_queries = {
+        "operating_state": "SELECT count(*) FROM operating_state WHERE id=1",
+        "engine_health": "SELECT count(*) FROM engine_health WHERE id=1",
+    }
+    for table, columns in required.items():
+        actual = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+        if not columns.issubset(actual):
+            raise ValueError(f"runtime database is not migrated: {table}")
+        if db.execute(singleton_queries[table]).fetchone()[0] != 1:
+            raise ValueError(f"runtime database singleton is missing: {table}")
+    desired, status = db.execute(
+        "SELECT desired_state,status FROM operating_state WHERE id=1"
+    ).fetchone()
+    if desired not in {"RUNNING", "STOPPED"} or status not in {
+        "STARTING", "RUNNING", "STOPPING", "STOPPED", "ERROR"
+    }:
+        raise ValueError("runtime operating state is invalid")
+
+
+def verify_runtime(path: Path) -> None:
+    with closing(connect_existing(path)) as db:
+        validate_runtime(db)
+
+
+def startup(path: Path) -> None:
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"runtime database must be an existing regular file: {path}")
+    uri = path.resolve().as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=15)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        validate_runtime(db)
+        db.row_factory = sqlite3.Row
+        state = db.execute(
+            "SELECT desired_state,status FROM operating_state WHERE id=1"
+        ).fetchone()
+        # Retain an operator-requested flatten operation across a restart.
+        status = "STOPPING" if state["status"] == "STOPPING" else "STOPPED"
+        db.execute(
+            "UPDATE operating_state SET desired_state='STOPPED',status=?,updated_at=? "
+            "WHERE id=1",
+            (status, time.time()),
+        )
+        db.execute(
+            "UPDATE engine_health SET status='STOPPED' WHERE id=1"
+        )
+        db.commit()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("backup", "migrate", "verify", "compare"))
+    parser.add_argument(
+        "operation",
+        choices=("backup", "migrate", "verify", "verify-runtime", "startup", "compare"),
+    )
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path, nargs="?")
     args = parser.parse_args()
     if args.operation == "verify":
-        with connect_existing(args.source) as db:
+        with closing(connect_existing(args.source)) as db:
             validate(db)
+    elif args.operation == "verify-runtime":
+        verify_runtime(args.source)
+    elif args.operation == "startup":
+        startup(args.source)
     elif args.destination is None:
         parser.error("destination is required")
     elif args.operation == "backup":

@@ -3,11 +3,11 @@
 > **Superseded:** The production-readiness and verification claims below are
 > not established. Authenticated BingX demo and production testing did not
 > occur, and live execution and protection require independent validation.
-> See `docs/DEPLOYMENT.md` for current credential and demo-check instructions.
+> See `docs/DEPLOYMENT.md` for current deployment safety instructions.
 
 **Report date:** 2026-12-26
-**Current development branch:** `copilot/onyx-lifecycle-dev`
-**Release target:** none
+**Current development branch:** `copilot/onyx-contabo-safe-upgrade`
+**Implementation continuation:** PR #25 based on PR #24
 **Overall result:** **Incomplete; do not deploy for autonomous trading.**
 
 ## Summary
@@ -31,10 +31,10 @@ autonomous demo order execution is not enabled or externally verified.
 | Autonomous BingX futures execution | IMPLEMENTED in code; source guard and external lifecycle block live activation |
 | Central risk and capital allocation integration | IMPLEMENTED; every live signal is size- and gate-approved before submission |
 | Partial-fill finalization and protection reconciliation | IMPLEMENTED and deterministic-simulator tested; exchange lifecycle not verified |
-| Duplicate prevention and restart recovery | Partial; full lifecycle not verified |
+| Duplicate prevention and restart recovery | Locally tested; VPS service lifecycle not verified |
 | STOP/cancel/reconcile/flatten/preserve | Fail-closed paths locally tested; exchange behavior unverified |
 | Dashboard and persistent controls | Present; authenticated readiness not exchange-verified |
-| Ubuntu deployment and backup/restore | Documentation and scripts present; VPS deployment not performed |
+| Ubuntu deployment and backup/restore | Scripts, integrity checks and rollback tests pass; VPS deployment not performed |
 | BingX demo lifecycle | NOT VERIFIED; no demo credentials or order test |
 | Production exchange authentication | NOT VERIFIED |
 
@@ -42,19 +42,20 @@ autonomous demo order execution is not enabled or externally verified.
 
 | Check | Actual result |
 |---|---|
-| Full unit suite | 148 tests passed locally |
-| Ruff | Passed locally |
-| mypy | Passed locally |
-| Bandit / dependency audit / build | Previously passed on an earlier revision; not rerun here |
+| Full pytest suite | 193 passed, including 21 subtests |
+| Full unittest suite | 193 passed |
+| Ruff / mypy / Bandit / compileall / shell syntax | Passed |
+| pip-audit / secret scan / wheel build | Passed; no secret findings |
+| systemd-analyze | Both units verified in an isolated staged root |
 | Hosted GitHub CI | `action_required`, zero jobs; no green result |
 | BingX demo / production | Not run; credentials not supplied |
 
 ## External blockers
 
-1. Obtain owner-side BingX demo credentials and permission to run a controlled order lifecycle.
+1. Obtain authorized owner-side BingX demo access to run a controlled order lifecycle.
 2. Add and verify an isolated BingX demo execution mode; the current engine refuses demo trading.
 3. Replace the source verification guard only after independent demo lifecycle evidence.
 4. Resolve repository Actions approval; hosted workflow runs currently start with `action_required` and no jobs.
 
-No live or demo order was submitted. No authenticated account was accessed, no
+No live or demo order was submitted. No remote VPS or account was accessed, no
 production deployment occurred, and no profit expectation is established.

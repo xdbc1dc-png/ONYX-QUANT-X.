@@ -19,9 +19,9 @@ file. The engine's systemd unit is the only service that loads it; the
 dashboard uses a separate `onyx-dashboard` Unix identity, loads no environment
 file and unsets BingX credentials. The two identities share the `onyx` group
 solely to access the PAPER database, its WAL and SHM. Restrict group membership.
-Environment
-variables remain visible to privileged processes. Never enter credentials in
-shell commands, logs, source control, or support requests.
+The obsolete standalone demo-check service is stopped and masked during
+upgrade. Environment variables remain visible to privileged processes. Never
+enter credentials in shell commands, logs, source control, or support requests.
 
 Both installed services force `TRADING_MODE=PAPER`,
 `LIVE_TRADING_ENABLED=false`, `DEMO_TRADING_ENABLED=false`, and
@@ -42,8 +42,10 @@ sudo ./deploy/upgrade-release.sh <reviewed-tag-or-commit> <repository-url>
 ```
 
 `install-release.sh` uses the same procedure and intentionally refuses to
-initialize a missing database. The script stops and verifies both legacy and
-both new service names before touching state. It creates a SQLite online
+initialize a missing database. The script stops and verifies the legacy and
+new service names, plus any obsolete demo-check service, before touching state.
+Verification requires each unit to be inactive with MainPID zero and no
+remaining cgroup tasks. It creates a SQLite online
 backup, checks integrity, expected schema and complete row inventories, then
 creates and validates dedicated `onyx` and `onyx-dashboard` system users and
 the `onyx` group. It fetches the
@@ -53,6 +55,13 @@ verified backup. Existing tables and records must remain unchanged. Before
 activation, it rechecks the services and compares the source with the backup.
 The legacy database and its sidecars are not overwritten or chowned.
 
+When a service is deliberately started later, its preflight refuses a missing,
+empty, corrupt, or unmigrated active database. The engine preflight atomically
+sets the persisted desired state to STOPPED before the application process
+starts, retaining a pending STOPPING state. The application constructors also
+refuse to initialize a database when running under the release service units.
+The dashboard performs a read-only schema and integrity check.
+
 Backups are stored under `/var/backups/onyx-quantx/`. New releases are under
 `/opt/onyx-quantx/releases/`, with `/opt/onyx-quantx/current` and
 `previous` pointing to source directories. The migrated database lives under
@@ -60,7 +69,9 @@ Backups are stored under `/var/backups/onyx-quantx/`. New releases are under
 `/var/lib/onyx-quantx/active/onyx.db`. The script leaves services stopped;
 failure also requires inspection before further action. A power loss between
 pointer updates can leave inconsistent release/database pointers: inspect both
-and their compatibility while services remain stopped before recovery.
+and their compatibility while services remain stopped before recovery. The
+scripts roll back pointers after detected command failures, but cannot make
+multiple filesystem pointer renames atomic across sudden power loss.
 `ONYX_*` path overrides in scripts are for isolated test fixtures, not a
 supported production relocation; the installed units use the fixed paths above.
 
