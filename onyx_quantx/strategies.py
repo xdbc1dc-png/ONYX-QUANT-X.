@@ -1,7 +1,9 @@
 """Six explainable research signals. Scores are heuristic strengths, never probabilities."""
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
+
 from .indicators import enrich
+
 
 @dataclass(frozen=True)
 class Signal:

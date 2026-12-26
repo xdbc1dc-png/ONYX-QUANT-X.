@@ -106,9 +106,14 @@ review on pull requests and CodeQL analysis.
 - Market discovery and simple liquidity ranking use public BingX swap metadata
   and tickers, but do not include funding/open-interest analysis,
   exchange-verified profitability estimates or full market-regime ranking.
-- Live credential management, authenticated exchange sessions, a live
-  execution gateway, persisted exchange order lifecycle and reconciliation
-  are not implemented. Live trading is unavailable and must remain disabled.
+- Authenticated BingX access and a live execution gateway are fail-closed
+  implementations behind `LIVE_TRADING_ENABLED=false` and
+  `BINGX_DEMO_MODE=true`; credentials are read only from process environment
+  variables and are never persisted or returned by dashboard APIs. Official
+  BingX demo endpoint and response verification remains an external blocker.
+- Futures margin/liquidation calculations and persistent exchange order-state
+  types are implemented for independently testable accounting. They are not
+  evidence that BingX contract rules or private endpoints are verified.
 - The dashboard is local-first; remote requests require a bearer token,
   same-origin control requests, and should be exposed only through an SSH
   tunnel or trusted TLS reverse proxy.

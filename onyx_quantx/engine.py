@@ -1,9 +1,9 @@
 """Automatic market scanner and paper-only execution engine."""
 import json
+import math
 import sqlite3
 import sys
 import time
-import math
 
 import pandas as pd
 
@@ -11,8 +11,13 @@ from .config import CFG
 from .exchanges import Venue
 from .paper import PaperBroker
 from .strategies import (
-    momentum, mean_reversion, breakout, volatility_expansion,
-    orderbook_imbalance, multi_timeframe, ensemble
+    breakout,
+    ensemble,
+    mean_reversion,
+    momentum,
+    multi_timeframe,
+    orderbook_imbalance,
+    volatility_expansion,
 )
 
 TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}

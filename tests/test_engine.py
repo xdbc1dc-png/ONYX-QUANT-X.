@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from onyx_quantx.engine import PaperTradingEngine, TIMEFRAMES, candle_frame
+from onyx_quantx.engine import TIMEFRAMES, PaperTradingEngine, candle_frame
 
 
 class CandleFrameTests(unittest.TestCase):

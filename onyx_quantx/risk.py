@@ -1,6 +1,6 @@
 """Shared equity-based portfolio sizing and guardrails."""
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -164,4 +164,145 @@ def _reject(reason):
         "reason": reason,
         "quantity": 0.0,
         "notional": 0.0,
+    }
+
+
+@dataclass(frozen=True)
+class FuturesRiskLimits:
+    risk_per_trade: float = .005
+    max_position_notional_pct: float = .10
+    max_portfolio_exposure_pct: float = .30
+    max_leverage: float = 5.0
+    max_correlated_exposure_pct: float = .15
+    max_open_positions: int = 10
+    max_daily_loss_pct: float = .02
+    max_drawdown_pct: float = .08
+    min_liquidity_usd: float = 1_000_000.0
+    max_spread_bps: float = 20.0
+    stale_data_after_seconds: float = 30.0
+
+
+def validate_futures_risk_limits(limits):
+    if not isinstance(limits, FuturesRiskLimits):
+        raise ValueError("limits must be FuturesRiskLimits")
+    numeric = (
+        limits.risk_per_trade,
+        limits.max_position_notional_pct,
+        limits.max_portfolio_exposure_pct,
+        limits.max_leverage,
+        limits.max_correlated_exposure_pct,
+        limits.max_open_positions,
+        limits.max_daily_loss_pct,
+        limits.max_drawdown_pct,
+        limits.min_liquidity_usd,
+        limits.max_spread_bps,
+        limits.stale_data_after_seconds,
+    )
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           or not math.isfinite(value) for value in numeric):
+        raise ValueError("all futures risk limits must be finite")
+    if not 0 < limits.risk_per_trade <= .02:
+        raise ValueError("invalid futures risk_per_trade")
+    if not 0 < limits.max_position_notional_pct <= 1:
+        raise ValueError("invalid max_position_notional_pct")
+    if not 0 < limits.max_portfolio_exposure_pct <= 1:
+        raise ValueError("invalid max_portfolio_exposure_pct")
+    if not 1 <= limits.max_leverage <= 125:
+        raise ValueError("invalid max_leverage")
+    if not 0 < limits.max_correlated_exposure_pct <= 1:
+        raise ValueError("invalid max_correlated_exposure_pct")
+    if isinstance(limits.max_open_positions, bool) or limits.max_open_positions < 1:
+        raise ValueError("invalid max_open_positions")
+    if not 0 < limits.max_daily_loss_pct < 1:
+        raise ValueError("invalid futures max_daily_loss_pct")
+    if not 0 < limits.max_drawdown_pct < 1:
+        raise ValueError("invalid futures max_drawdown_pct")
+    if limits.min_liquidity_usd < 0:
+        raise ValueError("invalid min_liquidity_usd")
+    if limits.max_spread_bps <= 0:
+        raise ValueError("invalid max_spread_bps")
+    if limits.stale_data_after_seconds <= 0:
+        raise ValueError("invalid stale_data_after_seconds")
+    return limits
+
+
+def validate_futures_order(
+    equity,
+    available_margin,
+    reserved_margin,
+    proposed_notional,
+    leverage,
+    spread_bps,
+    liquidity_usd,
+    data_age_seconds,
+    exchange_connected,
+    open_position_count,
+    current_exposure,
+    correlated_exposure,
+    day_start_equity,
+    peak_equity,
+    limits=FuturesRiskLimits(),
+):
+    """Central fail-closed pre-trade gate for USDT-margined positions."""
+    limits = validate_futures_risk_limits(limits)
+    values = {
+        "equity": equity,
+        "available_margin": available_margin,
+        "reserved_margin": reserved_margin,
+        "proposed_notional": proposed_notional,
+        "leverage": leverage,
+        "spread_bps": spread_bps,
+        "liquidity_usd": liquidity_usd,
+        "data_age_seconds": data_age_seconds,
+        "open_position_count": open_position_count,
+        "current_exposure": current_exposure,
+        "correlated_exposure": correlated_exposure,
+        "day_start_equity": day_start_equity,
+        "peak_equity": peak_equity,
+    }
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           or not math.isfinite(value) for value in values.values()):
+        return _reject("non-finite futures risk input")
+    if not exchange_connected:
+        return _reject("exchange disconnected")
+    if equity <= 0 or available_margin < 0:
+        return _reject("no available margin")
+    if reserved_margin < 0:
+        return _reject("invalid reserved margin")
+    if proposed_notional <= 0:
+        return _reject("invalid proposed notional")
+    if leverage <= 0 or leverage > limits.max_leverage:
+        return _reject("leverage limit breached")
+    if spread_bps > limits.max_spread_bps:
+        return _reject("spread limit breached")
+    if liquidity_usd < limits.min_liquidity_usd:
+        return _reject("liquidity limit breached")
+    if data_age_seconds > limits.stale_data_after_seconds:
+        return _reject("stale market data")
+    if open_position_count >= limits.max_open_positions:
+        return _reject("maximum open positions reached")
+    if equity <= day_start_equity * (1 - limits.max_daily_loss_pct):
+        return _reject("daily loss limit reached")
+    if equity <= peak_equity * (1 - limits.max_drawdown_pct):
+        return _reject("drawdown kill switch active")
+    if proposed_notional > equity * limits.max_position_notional_pct:
+        return _reject("position notional limit breached")
+    if (
+        current_exposure + proposed_notional
+        > equity * limits.max_portfolio_exposure_pct
+    ):
+        return _reject("portfolio exposure limit breached")
+    if (
+        correlated_exposure + proposed_notional
+        > equity * limits.max_correlated_exposure_pct
+    ):
+        return _reject("correlated exposure limit breached")
+    required_margin = proposed_notional / leverage
+    if required_margin + reserved_margin > available_margin:
+        return _reject("insufficient or reserved margin")
+    return {
+        "allowed": True,
+        "reason": "approved by central futures risk engine",
+        "required_margin": required_margin,
+        "proposed_notional": proposed_notional,
     }

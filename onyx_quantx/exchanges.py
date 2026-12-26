@@ -4,7 +4,6 @@ import time
 
 import ccxt
 
-
 TIMEFRAME_MS = {
     "1m": 60_000,
     "5m": 300_000,

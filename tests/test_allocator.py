@@ -1,9 +1,70 @@
 import unittest
 
-from onyx_quantx.risk import RiskLimits, size_position
+from onyx_quantx.risk import (
+    FuturesRiskLimits,
+    RiskLimits,
+    size_position,
+    validate_futures_order,
+)
 
 
 class AllocatorTests(unittest.TestCase):
+
+    def test_futures_risk_requires_connected_data_and_margin(self):
+        limits = FuturesRiskLimits()
+        approved = validate_futures_order(
+            equity=160,
+            available_margin=100,
+            reserved_margin=0,
+            proposed_notional=16,
+            leverage=5,
+            spread_bps=10,
+            liquidity_usd=5_000_000,
+            data_age_seconds=2,
+            exchange_connected=True,
+            open_position_count=1,
+            current_exposure=10,
+            correlated_exposure=0,
+            day_start_equity=160,
+            peak_equity=160,
+            limits=limits,
+        )
+        self.assertTrue(approved["allowed"])
+        self.assertAlmostEqual(approved["required_margin"], 3.2)
+
+    def test_futures_risk_rejects_stale_disconnected_and_exhausted_margin(self):
+        base = {
+            "equity": 100,
+            "available_margin": 100,
+            "reserved_margin": 95,
+            "proposed_notional": 50,
+            "leverage": 5,
+            "spread_bps": 10,
+            "liquidity_usd": 5_000_000,
+            "data_age_seconds": 2,
+            "exchange_connected": True,
+            "open_position_count": 1,
+            "current_exposure": 0,
+            "correlated_exposure": 0,
+            "day_start_equity": 100,
+            "peak_equity": 100,
+        }
+        disconnected = dict(base)
+        disconnected["exchange_connected"] = False
+        self.assertFalse(validate_futures_order(
+            **disconnected
+        )["allowed"])
+        stale = dict(base)
+        stale["data_age_seconds"] = 31
+        self.assertFalse(validate_futures_order(
+            **stale
+        )["allowed"])
+        exhausted = dict(base)
+        exhausted["proposed_notional"] = 20
+        exhausted["leverage"] = 20
+        self.assertFalse(validate_futures_order(
+            **exhausted
+        )["allowed"])
 
     def test_position_scales_with_equity(self):
         limits = RiskLimits()

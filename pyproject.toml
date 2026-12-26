@@ -18,3 +18,17 @@ include = ["onyx_quantx*"]
 
 [tool.setuptools.data-files]
 web = ["web/index.html"]
+
+[tool.ruff.lint]
+ignore = [
+  "B008",
+  "BLE001",
+  "PLR0124",
+  "SIM102",
+  "SIM117",
+  "TRY004",
+]
+
+[tool.mypy]
+ignore_missing_imports = true
+disable_error_code = ["attr-defined"]

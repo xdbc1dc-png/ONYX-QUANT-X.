@@ -6,7 +6,7 @@ import math
 import os
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .risk import RiskLimits, size_position, validate_risk_limits
@@ -113,7 +113,7 @@ class PaperBroker:
                 VALUES (1,'USD',?,?,?,?,?,?)
             """, (
                 starting_cash, starting_cash, starting_cash,
-                starting_cash, datetime.now(timezone.utc).date().isoformat(),
+                starting_cash, datetime.now(UTC).date().isoformat(),
                 time.time()
             ))
             db.execute("""
@@ -190,7 +190,7 @@ class PaperBroker:
             raise ValueError("paper account record is missing")
         if not math.isfinite(equity) or equity < 0:
             raise ValueError("cannot update risk markers for invalid equity")
-        today = datetime.now(timezone.utc).date().isoformat()
+        today = datetime.now(UTC).date().isoformat()
         day_start = self._stored_number(
             account["day_start_equity"], "day start equity"
         )
@@ -333,7 +333,7 @@ class PaperBroker:
                 "SELECT * FROM account WHERE id=1"
             ).fetchone()
 
-            today = datetime.now(timezone.utc).date().isoformat()
+            today = datetime.now(UTC).date().isoformat()
             if account["day_key"] != today:
                 equity_for_rollover = self._equity(db)
                 db.execute(
@@ -385,7 +385,6 @@ class PaperBroker:
                 }
 
             quantity = sizing["quantity"]
-            notional = sizing["notional"]
 
             direction = 1 if side == "buy" else -1
             fill = price * (

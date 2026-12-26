@@ -1,6 +1,7 @@
-from dataclasses import dataclass, field
 import math
 import os
+from dataclasses import dataclass, field
+
 
 @dataclass(frozen=True)
 class Config:
@@ -22,10 +23,26 @@ class Config:
     cooldown_seconds: float = field(
         default_factory=lambda: float(os.getenv("PAPER_COOLDOWN_SECONDS", "300"))
     )
+    live_trading_enabled: bool = field(
+        default_factory=lambda:
+        os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
+    )
+    bingx_demo_mode: bool = field(
+        default_factory=lambda:
+        os.getenv("BINGX_DEMO_MODE", "true").lower() == "true"
+    )
 
     def validate(self):
-        if self.mode != "paper":
-            raise RuntimeError("Live trading is disabled.")
+        if self.mode not in {"paper", "live"}:
+            raise RuntimeError("TRADING_MODE must be paper or live.")
+        if self.mode == "live":
+            if not self.live_trading_enabled:
+                raise RuntimeError("Live trading is disabled.")
+            if not self.bingx_demo_mode:
+                raise RuntimeError(
+                    "Live trading must remain in the verified demo environment "
+                    "until separate production authorization is granted."
+                )
         if not math.isfinite(self.starting_cash_usd) or self.starting_cash_usd <= 0:
             raise ValueError("PAPER_START_USD must be positive and finite")
         if not math.isfinite(self.scan_interval) or self.scan_interval < 5:

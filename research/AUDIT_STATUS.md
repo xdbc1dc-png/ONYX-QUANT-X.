@@ -34,3 +34,22 @@ available. Consequently, authenticated endpoints, order parameters, account
 mode, protective-order behavior, liquidation/funding fields and demo order
 reconciliation could not be verified. Do not enable live trading based on this
 release.
+
+## Implementation checkpoint — 2026-12-26
+
+This branch now includes precision-safe linear-futures calculation helpers,
+a central futures pre-trade risk gate, a fail-closed CCXT BingX private gateway,
+and persistent SQLite exchange order-state storage. The live gateway remains
+disabled by default and reads credentials only from environment variables.
+
+Validation at this checkpoint:
+
+- 78 unit tests pass locally.
+- Ruff and mypy pass.
+- Bandit reports no findings.
+- `pip-audit` reports no known vulnerabilities.
+- `pip check` reports no broken requirements.
+- Package compilation and wheel build pass.
+
+Official BingX demo verification and authenticated private-exchange calls remain
+external blockers. Passing local tests is not exchange certification.

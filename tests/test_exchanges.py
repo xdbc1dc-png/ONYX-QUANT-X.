@@ -1,9 +1,10 @@
-import unittest
 import time
+import unittest
 from unittest.mock import patch
 
 import ccxt
 
+from onyx_quantx.exchange_gateway import LiveExchangeGateway
 from onyx_quantx.exchanges import Venue
 
 
@@ -179,6 +180,35 @@ class ExchangeAdapterTests(unittest.TestCase):
         with patch("onyx_quantx.exchanges.time.time", return_value=now_ms / 1000):
             with self.assertRaisesRegex(ValueError, "not an active linear USDT perpetual"):
                 venue.snapshot("BTC/USDT")
+
+
+class LiveExchangeGatewayTests(unittest.TestCase):
+    def test_live_gateway_is_disabled_by_default(self):
+        with self.assertRaisesRegex(RuntimeError, "Live trading is disabled"):
+            LiveExchangeGateway(enabled=False)
+
+    def test_network_timeout_returns_unknown_instead_of_retrying_submission(self):
+        class Client:
+            def create_order(self, *args, **kwargs):
+                raise ccxt.RequestTimeout("timeout")
+
+        gateway = LiveExchangeGateway(enabled=True, client=Client())
+        with patch("onyx_quantx.exchange_gateway.time.sleep"):
+            result = gateway.submit_market_order(
+                "BTC/USDT:USDT", "buy", "0.001", "known-client-id"
+            )
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertTrue(result["ambiguous"])
+        self.assertEqual(result["clientOrderId"], "known-client-id")
+
+    def test_partial_fill_is_classified_by_fill_quantity(self):
+        class Client:
+            def fetch_order(self, order_id, symbol):
+                return {"status": "open", "filled": "0.001"}
+
+        gateway = LiveExchangeGateway(enabled=True, client=Client())
+        result = gateway.fetch_order("123", "BTC/USDT:USDT")
+        self.assertEqual(result["state"], "PARTIALLY_FILLED")
 
 
 if __name__ == "__main__":

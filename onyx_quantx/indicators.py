@@ -1,5 +1,4 @@
 """Deterministic indicators. All functions use only data available at each row."""
-import math
 import pandas as pd
 
 REQUIRED = {"open","high","low","close","volume"}

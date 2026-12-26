@@ -1,8 +1,17 @@
-import unittest, math
+import unittest
+
 import pandas as pd
-from onyx_quantx.indicators import rsi, enrich
-from onyx_quantx.strategies import orderbook_imbalance,ensemble,Signal,arbitrage_diagnostic,multi_timeframe
-from onyx_quantx.risk import size_position,RiskLimits
+
+from onyx_quantx.indicators import enrich, rsi
+from onyx_quantx.risk import size_position
+from onyx_quantx.strategies import (
+    Signal,
+    arbitrage_diagnostic,
+    ensemble,
+    multi_timeframe,
+    orderbook_imbalance,
+)
+
 
 def frame(vals):
     return pd.DataFrame({"open":vals,"high":[v*1.01 for v in vals],"low":[v*.99 for v in vals],

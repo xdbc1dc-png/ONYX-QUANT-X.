@@ -3,9 +3,9 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import patch
 
 from onyx_quantx import dashboard
 from onyx_quantx.dashboard import DashboardHandler, validate_binding
