@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from onyx_quantx.engine import (
@@ -262,6 +263,184 @@ class LiveStopTests(unittest.TestCase):
         self.engine.state.reconcile_positions.assert_called_once_with([])
         self.engine.state.reconcile_open_orders.assert_called_once_with([])
         self.engine.state.set_emergency_halt.assert_not_called()
+
+
+class LiveProtectionReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.position = {
+            "symbol": "BTC-USDT",
+            "positionSide": "LONG",
+            "positionAmt": "0.01",
+            "avgPrice": "100",
+        }
+        self.stop = {
+            "symbol": "BTC-USDT",
+            "positionSide": "LONG",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+            "status": "NEW",
+            "orderId": "stop-1",
+            "origQty": "0.01",
+            "executedQty": "0",
+            "stopPrice": "95",
+        }
+        self.take_profit = {
+            "symbol": "BTC-USDT",
+            "positionSide": "LONG",
+            "side": "SELL",
+            "type": "TAKE_PROFIT_MARKET",
+            "status": "NEW",
+            "orderId": "take-1",
+            "origQty": "0.01",
+            "executedQty": "0",
+            "stopPrice": "110",
+        }
+
+    def test_accepts_exact_active_stop_and_take_profit(self):
+        orders = LiveTradingEngine._verified_protection_orders(
+            self.position, [self.stop, self.take_profit],
+        )
+        self.assertEqual(
+            {order["protection_type"] for order in orders},
+            {"STOP_LOSS", "TAKE_PROFIT"},
+        )
+
+    def test_rejects_filled_or_partially_filled_protection(self):
+        for status, executed in (("FILLED", "0"), ("PARTIALLY_FILLED", "0.001")):
+            with self.subTest(status=status):
+                stop = {**self.stop, "status": status, "executedQty": executed}
+                self.assertEqual(
+                    LiveTradingEngine._verified_protection_orders(
+                        self.position, [stop, self.take_profit],
+                    ),
+                    [],
+                )
+
+    def test_rejects_wrong_quantity_side_or_trigger_direction(self):
+        variants = (
+            {**self.stop, "origQty": "0.009"},
+            {**self.stop, "side": "BUY"},
+            {**self.stop, "stopPrice": "105"},
+            {**self.take_profit, "stopPrice": "90"},
+        )
+        for bad_order in variants:
+            with self.subTest(bad_order=bad_order):
+                orders = [
+                    bad_order if bad_order["type"] == self.stop["type"]
+                    else self.stop,
+                    bad_order if bad_order["type"] == self.take_profit["type"]
+                    else self.take_profit,
+                ]
+                self.assertEqual(
+                    LiveTradingEngine._verified_protection_orders(
+                        self.position, orders,
+                    ),
+                    [],
+                )
+
+    def test_requires_exactly_one_of_each_protection(self):
+        self.assertEqual(
+            LiveTradingEngine._verified_protection_orders(
+                self.position, [self.stop, self.stop, self.take_profit],
+            ),
+            [],
+        )
+
+    def test_one_way_mode_requires_reduce_only_protection(self):
+        position = {**self.position, "positionSide": "BOTH", "positionAmt": "-0.01"}
+        stop = {
+            **self.stop, "positionSide": "BOTH", "side": "BUY",
+            "stopPrice": "105",
+        }
+        take_profit = {
+            **self.take_profit, "positionSide": "BOTH", "side": "BUY",
+            "stopPrice": "90",
+        }
+        self.assertEqual(
+            LiveTradingEngine._verified_protection_orders(
+                position, [stop, take_profit],
+            ),
+            [],
+        )
+        protected = [
+            {**stop, "reduceOnly": True},
+            {**take_profit, "reduceOnly": True},
+        ]
+        self.assertEqual(
+            len(LiveTradingEngine._verified_protection_orders(position, protected)),
+            2,
+        )
+
+
+class LiveEntryFinalizationTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = object.__new__(LiveTradingEngine)
+        self.engine.gateway = Mock()
+        self.engine.state = Mock()
+
+    def test_filled_order_records_confirmed_fill_without_cancel(self):
+        self.engine.gateway.fetch_order.return_value = {
+            "state": "FILLED",
+            "response": {"executedQty": "0.004"},
+        }
+        result = self.engine._finalize_entry_order("client-1", "exchange-1", "BTC-USDT")
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["filled_quantity"], Decimal("0.004"))
+        self.engine.gateway.cancel_order.assert_not_called()
+
+    def test_partial_fill_cancels_remainder_and_uses_final_fill_quantity(self):
+        self.engine.gateway.fetch_order.side_effect = [
+            {"state": "PARTIALLY_FILLED", "response": {"executedQty": "0.002"}},
+            {"state": "CANCELLED", "response": {"executedQty": "0.003"}},
+        ]
+        self.engine.gateway.cancel_order.return_value = {"state": "CANCELLED"}
+        result = self.engine._finalize_entry_order("client-1", "exchange-1", "BTC-USDT")
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["state"], "CANCELLED")
+        self.assertEqual(result["filled_quantity"], Decimal("0.003"))
+        self.engine.gateway.cancel_order.assert_called_once_with(
+            "exchange-1", "BTC-USDT",
+        )
+        self.engine.state.transition.assert_any_call("client-1", "CANCEL_REQUESTED")
+
+    def test_acknowledged_order_is_cancelled_before_fill_size_is_final(self):
+        self.engine.gateway.fetch_order.side_effect = [
+            {"state": "ACKNOWLEDGED", "response": {"executedQty": "0"}},
+            {"state": "CANCELLED", "response": {"executedQty": "0"}},
+        ]
+        self.engine.gateway.cancel_order.return_value = {"state": "CANCELLED"}
+        result = self.engine._finalize_entry_order("client-1", "exchange-1", "BTC-USDT")
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["filled_quantity"], Decimal(0))
+        self.engine.gateway.cancel_order.assert_called_once()
+
+    def test_ambiguous_cancel_or_reconciliation_fails_closed(self):
+        self.engine.gateway.fetch_order.side_effect = [
+            {"state": "ACKNOWLEDGED"},
+            {"state": "UNKNOWN", "ambiguous": True},
+        ]
+        self.engine.gateway.cancel_order.return_value = {
+            "state": "UNKNOWN", "ambiguous": True,
+        }
+        result = self.engine._finalize_entry_order("client-1", "exchange-1", "BTC-USDT")
+        self.assertFalse(result["verified"])
+
+    def test_missing_exchange_id_fails_closed_without_query(self):
+        result = self.engine._finalize_entry_order("client-1", None, "BTC-USDT")
+        self.assertFalse(result["verified"])
+        self.engine.gateway.fetch_order.assert_not_called()
+
+    def test_malformed_exchange_status_fails_closed(self):
+        self.engine.gateway.fetch_order.return_value = None
+        self.engine.gateway.cancel_order.return_value = {"state": "UNKNOWN"}
+        result = self.engine._finalize_entry_order("client-1", "exchange-1", "BTC-USDT")
+        self.assertFalse(result["verified"])
+
+    def test_invalid_or_nonfinite_fill_quantity_is_rejected(self):
+        for quantity in ("NaN", "-0.1", "not-a-number"):
+            self.assertIsNone(LiveTradingEngine._filled_quantity({
+                "response": {"executedQty": quantity},
+            }))
 
 
 if __name__ == "__main__":

@@ -23,10 +23,14 @@ not manage or close existing positions; inspect those on BingX.
 - No order is submitted merely by loading credentials or starting the process.
 - Order writes are not blindly retried. Ambiguous transport outcomes are
   reconciled by client order ID/exchange order ID.
+- An entry is not considered final until its exchange order reaches a terminal
+  state. Any remaining open quantity is cancelled and the final executed
+  quantity is read back before protection is sized.
 - Live entries are disabled; the central futures risk gate is not yet wired
   into execution.
-- Protection and order handling require further authenticated demo verification
-  before any production use.
+- Protection reconciliation only trusts exactly one active stop and take-profit
+  per position, with matching side, quantity and trigger direction. Filled,
+  partial, stale or mismatched protection is not treated as active.
 - STOP attempts to cancel identifiable entry orders before applying
   `LIVE_STOP_POSITION_POLICY`. Ambiguous orders, unconfirmed cancellation,
   remaining positions or outstanding protection after flattening cause a halt

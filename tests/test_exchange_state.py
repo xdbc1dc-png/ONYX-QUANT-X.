@@ -80,6 +80,16 @@ class ExchangeStateStoreTests(unittest.TestCase):
             {"STOP_LOSS", "TAKE_PROFIT"},
         )
 
+    def test_exchange_reconciliation_invalidates_previously_verified_protection(self):
+        self.store.save_protection_order(
+            "sl-1", "STOP_LOSS", "BTC-USDT", "SELL", "0.001", "95000",
+            status="NEW", verified=True,
+        )
+        self.store.invalidate_protection_orders()
+        protection = self.store.live_snapshot()["protections"][0]
+        self.assertEqual(protection["status"], "UNKNOWN")
+        self.assertEqual(protection["verified"], 0)
+
     def test_invalid_state_is_rejected(self):
         self.store.create_order(
             "onyx-3", "SOL/USDT:USDT", "buy", "market", "1"

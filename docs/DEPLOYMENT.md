@@ -85,37 +85,21 @@ Trading permission in BingX's account settings; a controlled demo order
 lifecycle requires an additional owner-run test. Demo autonomous trading is
 not enabled by this change; the existing live engine rejects demo mode.
 
-## Production configuration
+## Production status
 
-Only after completing demo verification and independent trading-safety review,
-replace the credentials locally with a production key. In `engine.env`, set
-`BINGX_DEMO_MODE=false`, `BINGX_BASE_URL=https://open-api.bingx.com`,
-`TRADING_MODE=LIVE`, and `LIVE_TRADING_ENABLED=true`. Do not reuse the demo
-check as evidence of production authentication.
+Do not configure or activate production trading with this revision. A
+source-level guard keeps live entries disabled; setting `LIVE_TRADING_ENABLED`
+does not override it. The exchange execution lifecycle, demo trading and
+production authentication have not been verified. The read-only demo preflight
+does not exercise order permissions or trading.
 
-```bash
-sudo systemctl enable --now onyx-quantx-engine.service onyx-quantx-dashboard.service
-sudo systemctl status --no-pager onyx-quantx-engine.service onyx-quantx-dashboard.service
-```
-
-The engine requires a fresh dashboard START after every restart. Live entries
-are disabled in this revision until the risk, execution and protection lifecycle
-is completed and verified. A LIVE START triggers a persistent halt, not an
-order. Existing positions require direct operator oversight. Loading
-credentials and starting services do not authorize entries. A restart while
-RUNNING transitions to STOPPING and applies the configured STOP policy; verify
-the exchange state before starting again. If authentication or reconciliation
-fails, the policy cannot be confirmed: inspect and manage any existing orders
-and positions directly on BingX. Keep the dashboard on loopback; use
-
-STOP retains protective orders while closing positions. It halts rather than
-guessing when an order cannot be classified, cancellation is unconfirmed,
-positions remain open, or protection orders remain after flattening. Inspect
-and manage the resulting positions and orders directly on BingX. Keep the dashboard on loopback; use
-an SSH tunnel or an authenticated HTTPS reverse proxy. The code has not been
-verified against an authenticated BingX account and is not certified for live
-trading. Do not activate production until the remaining execution and
-protection lifecycle is independently validated.
+The engine disarms on restart. A fresh dashboard START is required, but START
+currently halts rather than enabling entries. STOP retains recognized active
+protection while attempting to close positions. It halts rather than guessing
+when an order cannot be classified, cancellation is unconfirmed, a position
+remains open, or any order remains after flattening. Inspect and manage
+uncertain exchange state directly on BingX. Keep the dashboard on loopback; use
+an SSH tunnel or an authenticated HTTPS reverse proxy.
 
 ## Backup, restore and rollback
 

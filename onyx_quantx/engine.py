@@ -436,6 +436,7 @@ class LiveTradingEngine:
         account = self.state.save_account_snapshot(aliases)
         self.state.reconcile_positions(position_data)
         self.state.reconcile_open_orders(order_data)
+        self.state.invalidate_protection_orders()
         for order in order_data:
             order_type = str(order.get("type", "")).upper()
             if order_type in {"STOP_MARKET", "STOP"}:
@@ -454,10 +455,7 @@ class LiveTradingEngine:
                 Decimal(str(order.get("stopPrice", order.get("price", "0")))),
                 status=protection_status or "UNKNOWN",
                 client_order_id=order.get("clientOrderId"),
-                verified=protection_status in {
-                    "NEW", "PENDING", "ACKNOWLEDGED",
-                    "PARTIALLY_FILLED", "FILLED",
-                },
+                verified=False,
                 raw_response=order,
             )
         income_payload = self.client.income(limit=100)
@@ -477,37 +475,28 @@ class LiveTradingEngine:
         if not active_symbols:
             raise RuntimeError("No active BingX USDT-M contracts are available")
 
-        snapshot = self.state.live_snapshot()
-        for position in snapshot["positions"]:
+        for position in position_data:
             try:
-                quantity = Decimal(str(position["quantity"]))
-            except Exception:
-                quantity = Decimal(0)
-            if quantity == 0:
-                continue
-            protections = [
-                protection
-                for protection in snapshot["protections"]
-                if protection["symbol"] == position["symbol"]
-                and protection["verified"] == 1
-            ]
-            types = {protection["protection_type"] for protection in protections}
-            protection_quantities = []
-            for protection in protections:
-                try:
-                    protection_quantities.append(
-                        Decimal(str(protection["quantity"]))
-                    )
-                except Exception:
-                    protection_quantities.append(Decimal(-1))
-            if (
-                types != {"STOP_LOSS", "TAKE_PROFIT"}
-                or any(value <= 0 for value in protection_quantities)
-                or any(value != quantity for value in protection_quantities)
-            ):
+                quantity = Decimal(str(position["positionAmt"]))
+                if not quantity.is_finite():
+                    raise ValueError
+                if quantity == 0:
+                    continue
+            except (KeyError, ValueError, TypeError, ArithmeticError):
                 self.state.set_emergency_halt(
                     True,
-                    f"Missing or unverified protection for {position['symbol']}",
+                    "Position quantity unavailable during protection reconciliation",
+                )
+                raise RuntimeError("Position quantity unavailable")
+            valid_protections = self._verified_protection_orders(
+                position, order_data,
+            )
+            types = {item["protection_type"] for item in valid_protections}
+            if types != {"STOP_LOSS", "TAKE_PROFIT"}:
+                symbol = str(position.get("symbol", "unknown"))
+                self.state.set_emergency_halt(
+                    True,
+                    f"Missing or unverified protection for {symbol}",
                 )
                 self.state.record_engine_health(
                     "HALTED",
@@ -517,7 +506,20 @@ class LiveTradingEngine:
                     error_type="UNVERIFIED_PROTECTION",
                 )
                 raise RuntimeError(
-                    f"Protection reconciliation failed for {position['symbol']}"
+                    f"Protection reconciliation failed for {symbol}"
+                )
+            for item in valid_protections:
+                self.state.save_protection_order(
+                    item["exchange_order_id"],
+                    item["protection_type"],
+                    item["symbol"],
+                    item["side"],
+                    item["quantity"],
+                    item["trigger_price"],
+                    status=item["status"],
+                    client_order_id=item["client_order_id"],
+                    verified=True,
+                    raw_response=item["raw_response"],
                 )
 
         market_health = "UNAVAILABLE"
@@ -596,6 +598,100 @@ class LiveTradingEngine:
             "active_contracts": len(active_symbols),
             "position_mode": mode_payload.get("data"),
         }
+
+    @staticmethod
+    def _verified_protection_orders(position, orders):
+        try:
+            quantity = Decimal(str(position["positionAmt"]))
+            if not quantity.is_finite() or not quantity:
+                return []
+            symbol = str(position["symbol"])
+            position_side = str(position["positionSide"]).upper()
+            if position_side == "BOTH":
+                if quantity == 0:
+                    return []
+                position_side = "LONG" if quantity > 0 else "SHORT"
+            if position_side not in {"LONG", "SHORT"}:
+                return []
+            expected_side = "SELL" if position_side == "LONG" else "BUY"
+            entry_price = Decimal(str(position["avgPrice"]))
+            if not entry_price.is_finite() or entry_price <= 0:
+                return []
+            expected_quantity = abs(quantity)
+        except (KeyError, ValueError, TypeError, ArithmeticError):
+            return []
+
+        type_map = {
+            "STOP_MARKET": ("STOP_LOSS", "stopPrice"),
+            "STOP": ("STOP_LOSS", "stopPrice"),
+            "TAKE_PROFIT_MARKET": ("TAKE_PROFIT", "stopPrice"),
+            "TAKE_PROFIT": ("TAKE_PROFIT", "stopPrice"),
+        }
+        valid = []
+        for order in orders:
+            if not isinstance(order, dict) or order.get("symbol") != symbol:
+                continue
+            mapped = type_map.get(str(order.get("type", "")).upper())
+            if mapped is None:
+                continue
+            protection_type, trigger_key = mapped
+            if (
+                str(order.get("status", "")).upper() not in {"NEW", "PENDING"}
+                or str(order.get("positionSide", "")).upper()
+                    not in {position_side, "BOTH"}
+                or str(order.get("side", "")).upper() != expected_side
+            ):
+                continue
+            if (
+                str(order.get("positionSide", "")).upper() == "BOTH"
+                and order.get("reduceOnly") not in (True, "true", "TRUE")
+            ):
+                continue
+            try:
+                order_quantity = Decimal(str(order["origQty"]))
+                executed_quantity = Decimal(str(order.get("executedQty", "0")))
+                trigger_price = Decimal(str(order[trigger_key]))
+                if (
+                    not order_quantity.is_finite()
+                    or not executed_quantity.is_finite()
+                    or not trigger_price.is_finite()
+                    or order_quantity != expected_quantity
+                    or executed_quantity != 0
+                    or trigger_price <= 0
+                ):
+                    continue
+                if protection_type == "STOP_LOSS":
+                    valid_direction = (
+                        trigger_price < entry_price
+                        if position_side == "LONG"
+                        else trigger_price > entry_price
+                    )
+                else:
+                    valid_direction = (
+                        trigger_price > entry_price
+                        if position_side == "LONG"
+                        else trigger_price < entry_price
+                    )
+                order_id = order.get("orderID", order.get("orderId"))
+                if not valid_direction or order_id in (None, ""):
+                    continue
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                continue
+            valid.append({
+                "exchange_order_id": str(order_id),
+                "protection_type": protection_type,
+                "symbol": symbol,
+                "side": expected_side,
+                "quantity": expected_quantity,
+                "trigger_price": trigger_price,
+                "status": str(order["status"]).upper(),
+                "client_order_id": order.get("clientOrderId"),
+                "raw_response": order,
+            })
+        types = [item["protection_type"] for item in valid]
+        if types.count("STOP_LOSS") != 1 or types.count("TAKE_PROFIT") != 1:
+            return []
+        return valid
 
     def run_once(self):
         if not self.ready:
@@ -801,10 +897,59 @@ class LiveTradingEngine:
         for key in ("executedQty", "executedQuantity", "executed", "cumQty"):
             if data.get(key) not in (None, ""):
                 try:
-                    return Decimal(str(data[key]))
-                except Exception:
+                    quantity = Decimal(str(data[key]))
+                    if quantity.is_finite() and quantity >= 0:
+                        return quantity
+                except (ArithmeticError, TypeError, ValueError):
                     return None
+                return None
         return None
+
+    def _finalize_entry_order(self, client_order_id, exchange_order_id, symbol):
+        if exchange_order_id in (None, ""):
+            return {"verified": False, "reason": "exchange order ID unavailable"}
+        try:
+            status = self.gateway.fetch_order(exchange_order_id, symbol)
+        except Exception as exc:
+            status = {"state": "UNKNOWN", "error_type": type(exc).__name__}
+        if not isinstance(status, dict):
+            status = {"state": "UNKNOWN"}
+
+        terminal = {"FILLED", "CANCELLED", "REJECTED", "EXPIRED"}
+        if status.get("state") not in terminal:
+            self.state.transition(client_order_id, "CANCEL_REQUESTED")
+            try:
+                self.gateway.cancel_order(exchange_order_id, symbol)
+                status = self.gateway.fetch_order(exchange_order_id, symbol)
+            except Exception as exc:
+                status = {"state": "UNKNOWN", "error_type": type(exc).__name__}
+            if not isinstance(status, dict):
+                status = {"state": "UNKNOWN"}
+
+        final_state = status.get("state")
+        if final_state not in terminal:
+            return {
+                "verified": False,
+                "reason": "entry order terminal state could not be confirmed",
+            }
+        self.state.transition(
+            client_order_id,
+            final_state,
+            exchange_order_id=exchange_order_id,
+            raw_response=status,
+        )
+        filled_quantity = self._filled_quantity(status)
+        if filled_quantity is None:
+            return {
+                "verified": False,
+                "reason": "final executed quantity could not be confirmed",
+                "state": final_state,
+            }
+        return {
+            "verified": True,
+            "state": final_state,
+            "filled_quantity": filled_quantity,
+        }
 
     def _submit_live_signal(
         self, bingx_symbol, ccxt_symbol, snap, signal,
@@ -949,38 +1094,42 @@ class LiveTradingEngine:
                 "REJECTED",
                 raw_response=result,
             )
+            return {
+                "opened": False,
+                "reason": "Exchange rejected the entry order",
+                "clientOrderId": client_order_id,
+            }
         else:
             self.state.transition(
                 client_order_id,
                 "UNKNOWN",
                 raw_response=result,
             )
+            self.state.set_emergency_halt(
+                True,
+                f"Ambiguous entry outcome for {bingx_symbol}",
+            )
+            self.state.record_engine_health(
+                "HALTED",
+                exchange="PRODUCTION",
+                market_data="HEALTHY",
+                error_type="AMBIGUOUS_ENTRY_OUTCOME",
+            )
             return {
                 "opened": False,
+                "halted": True,
                 "ambiguous": True,
                 "reason": "Exchange outcome requires reconciliation",
                 "clientOrderId": client_order_id,
             }
 
-        filled_quantity = None
-        if exchange_id:
-            try:
-                status = self.gateway.fetch_order(exchange_id, bingx_symbol)
-                if status["state"] in {"FILLED", "PARTIALLY_FILLED"}:
-                    self.state.transition(
-                        client_order_id,
-                        status["state"],
-                        exchange_order_id=exchange_id,
-                        raw_response=status,
-                    )
-                filled_quantity = self._filled_quantity(status)
-            except BingXAPIError:
-                pass
-
-        if filled_quantity is None or filled_quantity <= 0:
+        final = self._finalize_entry_order(
+            client_order_id, exchange_id, bingx_symbol,
+        )
+        if not final["verified"]:
             self.state.set_emergency_halt(
                 True,
-                f"Filled quantity not verified for {bingx_symbol}",
+                f"Entry outcome not confirmed for {bingx_symbol}",
             )
             self.state.record_engine_health(
                 "HALTED",
@@ -992,17 +1141,39 @@ class LiveTradingEngine:
                 "opened": True,
                 "protected": False,
                 "halted": True,
-                "reason": "Actual fill quantity could not be verified",
+                "reason": final["reason"],
                 "notional": sized["notional"],
                 "clientOrderId": client_order_id,
                 "exchangeOrderId": exchange_id,
             }
 
-        filled_quantity = min(filled_quantity, quantity)
+        filled_quantity = final["filled_quantity"]
+        if filled_quantity == 0:
+            return {
+                "opened": False,
+                "protected": False,
+                "reason": "Entry order ended without a fill",
+                "clientOrderId": client_order_id,
+                "exchangeOrderId": exchange_id,
+            }
+        if filled_quantity > quantity:
+            self.state.set_emergency_halt(
+                True,
+                f"Exchange fill exceeds submitted quantity for {bingx_symbol}",
+            )
+            return {
+                "opened": True,
+                "protected": False,
+                "halted": True,
+                "reason": "Exchange fill quantity exceeds submitted quantity",
+                "clientOrderId": client_order_id,
+                "exchangeOrderId": exchange_id,
+            }
         protection_quantity = filled_quantity
 
         protection_verified = False
-        if result_state != "REJECTED" and exchange_id:
+        protection_error_type = None
+        if final["state"] in {"FILLED", "CANCELLED"} and exchange_id:
             try:
                 stop_order = self.gateway.submit_order(
                     bingx_symbol,
@@ -1032,9 +1203,7 @@ class LiveTradingEngine:
                         for order_id in protection_ids
                     ]
                     protection_verified = all(
-                        status["state"] in {
-                            "ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED"
-                        }
+                        status["state"] == "ACKNOWLEDGED"
                         for status in statuses
                     )
                     for protection_type, order_id, trigger_price, status in (
@@ -1050,14 +1219,12 @@ class LiveTradingEngine:
                             trigger_price,
                             status=status["state"],
                             parent_client_order_id=client_order_id,
-                            verified=(
-                                status["state"]
-                                in {"ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED"}
-                            ),
+                            verified=status["state"] == "ACKNOWLEDGED",
                             raw_response=status,
                         )
-            except (BingXAPIError, ValueError):
+            except Exception as exc:
                 protection_verified = False
+                protection_error_type = type(exc).__name__
 
         if not protection_verified:
             self.state.set_emergency_halt(
@@ -1068,7 +1235,7 @@ class LiveTradingEngine:
                 "HALTED",
                 exchange="PRODUCTION",
                 market_data="HEALTHY",
-                error_type="UNVERIFIED_PROTECTION",
+                error_type=protection_error_type or "UNVERIFIED_PROTECTION",
             )
             return {
                 "opened": True,

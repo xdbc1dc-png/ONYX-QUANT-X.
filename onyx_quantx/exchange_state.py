@@ -760,6 +760,14 @@ class ExchangeStateStore:
                 ),
             )
 
+    def invalidate_protection_orders(self):
+        with self._db() as db:
+            db.execute(
+                "UPDATE live_protection_orders SET status='UNKNOWN',"
+                "verified=0,updated_at=?",
+                (time.time(),),
+            )
+
     def record_risk_decision(
         self, decision_id, symbol, allowed, reason, *, equity=None,
         available_margin=None, reserved_margin=None,
