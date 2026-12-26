@@ -38,10 +38,14 @@ class BingXDemoPreflightTests(unittest.TestCase):
         units = Path(__file__).resolve().parent.parent / "deploy/systemd"
         engine = (units / "onyx-quantx-engine.service").read_text()
         dashboard = (units / "onyx-quantx-dashboard.service").read_text()
-        demo = (units / "onyx-quantx-demo-check.service").read_text()
         self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", engine)
-        self.assertIn("EnvironmentFile=/etc/onyx-quantx/credentials.env", demo)
+        service_units = [path.read_text() for path in units.glob("*.service")]
+        credential_consumers = [
+            unit for unit in service_units if "credentials.env" in unit
+        ]
+        self.assertEqual(credential_consumers, [engine])
         self.assertNotIn("credentials.env", dashboard)
+        self.assertFalse((units / "onyx-quantx-demo-check.service").exists())
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
 
     def test_read_only_demo_check_reports_permission_limit(self):
@@ -73,13 +77,13 @@ class BingXDemoPreflightTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "BINGX_DEMO_MODE": "true",
             "BINGX_BASE_URL": VST_BASE_URL,
-            "BINGX_API_KEY": "example-key",
-            "BINGX_API_SECRET": "example-secret",
+            "BINGX_API_KEY": "k",
+            "BINGX_API_SECRET": "s",
         }):
             client = BingXClient()
             self.assertEqual(client.base_url, VST_BASE_URL)
-            self.assertEqual(client.api_key, "example-key")
-            self.assertEqual(client.api_secret, "example-secret")
+            self.assertEqual(client.api_key, "k")
+            self.assertEqual(client.api_secret, "s")
 
     def test_unknown_demo_flag_does_not_select_production(self):
         with patch.dict(os.environ, {"BINGX_DEMO_MODE": "typo"}):

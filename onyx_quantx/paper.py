@@ -29,7 +29,10 @@ class PaperBroker:
             )
         )
         self.limits = validate_risk_limits(limits or RiskLimits())
-        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        if os.getenv("ONYX_REQUIRE_EXISTING_DB", "").lower() == "true":
+            self._verify_existing_runtime_database(Path(self.db_path))
+        else:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
 
         with self._db() as db:
             db.executescript("""
@@ -127,8 +130,68 @@ class PaperBroker:
                 VALUES (1,'STOPPED','NOT_OBSERVED',NULL,NULL,0,NULL)
             """)
 
+    @staticmethod
+    def _verify_existing_runtime_database(path):
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("required PAPER database is missing")
+        uri = path.resolve().as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, timeout=15)
+        try:
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            required = {
+                "account", "positions", "trades", "events",
+                "operating_state", "engine_health",
+            }
+            if not required.issubset(tables):
+                raise RuntimeError("required PAPER database is not initialized")
+            columns = {
+                "account": {row[1] for row in db.execute("PRAGMA table_info(account)")},
+                "positions": {row[1] for row in db.execute("PRAGMA table_info(positions)")},
+                "trades": {row[1] for row in db.execute("PRAGMA table_info(trades)")},
+                "events": {row[1] for row in db.execute("PRAGMA table_info(events)")},
+                "operating_state": {
+                    row[1] for row in db.execute("PRAGMA table_info(operating_state)")
+                },
+                "engine_health": {
+                    row[1] for row in db.execute("PRAGMA table_info(engine_health)")
+                },
+            }
+            expected = {
+                "account": {"id", "cash", "initial_cash"},
+                "positions": {"id", "symbol", "quantity"},
+                "trades": {"id", "symbol", "net_pnl"},
+                "events": {"id", "event", "details"},
+                "operating_state": {"id", "desired_state", "status"},
+                "engine_health": {"id", "status", "market_data"},
+            }
+            if any(not expected[table].issubset(columns[table]) for table in required):
+                raise RuntimeError("required PAPER database schema is incomplete")
+            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError("required PAPER database integrity check failed")
+            if db.execute(
+                "SELECT count(*) FROM account WHERE id=1"
+            ).fetchone()[0] != 1:
+                raise RuntimeError("required PAPER account record is missing")
+            if db.execute(
+                "SELECT count(*) FROM operating_state WHERE id=1"
+            ).fetchone()[0] != 1:
+                raise RuntimeError("required PAPER operating state is missing")
+        finally:
+            db.close()
+
     def _db(self):
-        db = sqlite3.connect(self.db_path, timeout=15)
+        if os.getenv("ONYX_REQUIRE_EXISTING_DB", "").lower() == "true":
+            path = Path(self.db_path)
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError("required PAPER database is missing")
+            uri = path.resolve().as_uri() + "?mode=rw"
+            db = sqlite3.connect(uri, uri=True, timeout=15)
+        else:
+            db = sqlite3.connect(self.db_path, timeout=15)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=15000")
         db.execute("PRAGMA journal_mode=WAL")

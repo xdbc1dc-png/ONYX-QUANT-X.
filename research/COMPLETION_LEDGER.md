@@ -2,16 +2,19 @@
 
 ## Release chain and scope
 
-PR #20 is followed by #21, #22, #23 and #24; #24 was based on #23 at
-`4aaa5377c063619990abbe2803e13065e9cafba9`. This change builds on that
-implementation rather than replacing it. This ledger records the deployment
-fixes and evidence, not final production acceptance.
+PR #20 is followed by #21, #22, #23, #24 and the implementation continuation
+#25, based on PR #24's head `4aaa5377c063619990abbe2803e13065e9cafba9`.
+This change builds on that implementation rather than replacing it. This
+ledger records the deployment fixes and evidence, not final production
+acceptance.
 
 ## Contabo PAPER upgrade implementation
 
-- Stop and verify both legacy service names and both newer service names
-  before backup, migration or release replacement. Install/upgrade leave all
-  services disabled and stopped.
+- Stop and verify the legacy engine/dashboard, newer engine/dashboard and any
+  obsolete demo-check service before backup, migration or release replacement.
+  Verification includes inactive state, zero MainPID and zero systemd cgroup
+  tasks. The obsolete credential-bearing demo-check unit is retired and masked.
+  Install/upgrade leave engine and dashboard services disabled and stopped.
 - Take and validate an SQLite online backup, including committed WAL content;
   verify integrity, expected schema and full table-row inventories. Recheck
   source equality and service states before cutover.
@@ -20,7 +23,12 @@ fixes and evidence, not final production acceptance.
   fail closed rather than initializing a replacement.
 - Create dedicated `onyx` and `onyx-dashboard` system identities with a shared
   database group. The dashboard does not load the root-owned credentials file;
-  both service commands force PAPER and disable live/demo modes.
+  the obsolete demo-check service is stopped and masked. Both service commands
+  force PAPER and disable live/demo modes.
+- Engine and dashboard startup preflights reject missing, empty, corrupt, or
+  unmigrated databases. The engine atomically disarms persisted state before
+  process startup, and its broker constructor independently refuses to create
+  service databases.
 - Rollback changes source pointers only. Explicit restore requires confirmation,
   backs up the active database first, and preserves the prior database.
 - Disarmed paper restart preserves positions unless a previously requested STOP
@@ -30,10 +38,11 @@ fixes and evidence, not final production acceptance.
 
 ## Local verification
 
-- 186 pytest tests passed, including 19 subtests; 186 unittest tests passed.
+- 193 pytest tests passed, including 21 subtests; 193 unittest tests passed.
 - Ruff, mypy, Bandit, compileall, shell syntax and `pip-audit` passed.
 - Wheel built using pip's isolated PEP 517 build environment.
 - A local `detect-secrets` scan of changed files reported no findings.
+- `systemd-analyze verify` passed for both units in an isolated staged root.
 - Deployment tests use temporary SQLite fixtures based on the v0.5 schema and
   mocked service/account commands. They are not VPS deployment evidence.
 - Exchange tests use simulations; they do not establish BingX compatibility.

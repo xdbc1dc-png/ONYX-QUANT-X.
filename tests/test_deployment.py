@@ -29,10 +29,16 @@ CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL,
     opened_at REAL NOT NULL, closed_at REAL NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp REAL NOT NULL,
     event TEXT NOT NULL, details TEXT NOT NULL);
+CREATE TABLE exchange_fills (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_order_id TEXT, exchange_order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL,
+    quantity REAL NOT NULL, price REAL NOT NULL, fee REAL NOT NULL, fee_currency TEXT,
+    timestamp REAL NOT NULL);
 INSERT INTO account VALUES (1,'USD',100,73,125,110,'2026-01-01',1);
 INSERT INTO positions VALUES (1,'BTC/USDT','long',0.1,100,10,0.01,90,120,105,1,'test');
 INSERT INTO trades VALUES (1,'ETH/USDT','short',1,20,19,1,0.01,0.01,0.98,'test',1,2,'stop');
 INSERT INTO events VALUES (1,1,'START','{}');
+INSERT INTO exchange_fills VALUES (1,'client-1','exchange-1','BTC-USDT',
+    'BUY',0.1,100,0.01,'USDT',1);
 """
 
 
@@ -48,6 +54,10 @@ class DatabaseDeploymentTests(unittest.TestCase):
         self.db.execute("PRAGMA wal_autocheckpoint=0")
         self.db.executescript(V05_SCHEMA)
         self.db.execute("INSERT INTO events VALUES (2,2,'WAL','{}')")
+        self.db.execute(
+            "INSERT INTO exchange_fills VALUES "
+            "(2,'client-2','exchange-2','ETH-USDT','SELL',2,50,0.02,'USDT',2)"
+        )
         self.db.commit()
 
     def test_wal_snapshot_and_additive_migration_preserve_every_existing_row(self):
@@ -67,6 +77,9 @@ class DatabaseDeploymentTests(unittest.TestCase):
             self.assertEqual(migrated.execute(
                 "SELECT desired_state FROM operating_state"
             ).fetchone()[0], "STOPPED")
+            self.assertEqual(migrated.execute(
+                "SELECT exchange_order_id,quantity,fee FROM exchange_fills ORDER BY id"
+            ).fetchall(), [("exchange-1", 0.1, 0.01), ("exchange-2", 2.0, 0.02)])
             self.assertIn("live_operating_control", after)
         self.assertEqual(self.db.execute("SELECT cash FROM account").fetchone()[0], 73)
 
@@ -158,6 +171,9 @@ class DatabaseDeploymentTests(unittest.TestCase):
 
 
 class ServiceConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        DatabaseDeploymentTests.setUp(self)
+
     def test_units_force_paper_and_isolate_dashboard_credentials(self):
         engine = (ROOT / "deploy/systemd/onyx-quantx-engine.service").read_text()
         dashboard = (ROOT / "deploy/systemd/onyx-quantx-dashboard.service").read_text()
@@ -174,11 +190,79 @@ class ServiceConfigurationTests(unittest.TestCase):
         self.assertIn("Group=onyx\n", dashboard)
         self.assertNotIn("EnvironmentFile=", dashboard)
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
-        self.assertNotIn("ExecStartPre=", engine)
+        self.assertIn("ExecStartPre=", engine)
+        self.assertIn("ExecStartPre=", dashboard)
+        self.assertIn("Conflicts=onyx-quantx.service", engine)
+        self.assertIn("Conflicts=onyx-dashboard.service", dashboard)
+        self.assertIn("Before=onyx-quantx.service", engine)
+        self.assertIn("Before=onyx-dashboard.service", dashboard)
+        self.assertIn("ONYX_REQUIRE_EXISTING_DB=true", engine)
+        self.assertIn("ONYX_REQUIRE_EXISTING_DB=true", dashboard)
+        for unit in (engine, dashboard):
+            self.assertIn("/var/lib/onyx-quantx/active/onyx.db", unit)
 
     def test_scripts_are_valid_shell(self):
         for script in (ROOT / "deploy").glob("*.sh"):
             subprocess.run(["bash", "-n", str(script)], check=True)
+
+    def test_runtime_preflight_disarms_without_creating_or_emptying_database(self):
+        target = self.root / "migrated.db"
+        database.migrate(self.source, target)
+        with sqlite3.connect(target) as db:
+            db.execute(
+                "UPDATE operating_state SET desired_state='RUNNING',status='RUNNING'"
+            )
+            db.execute("UPDATE engine_health SET status='RUNNING'")
+        database.startup(target)
+        database.verify_runtime(target)
+        with sqlite3.connect(target) as db:
+            self.assertEqual(db.execute(
+                "SELECT desired_state,status FROM operating_state"
+            ).fetchone(), ("STOPPED", "STOPPED"))
+            self.assertEqual(db.execute(
+                "SELECT status FROM engine_health"
+            ).fetchone()[0], "STOPPED")
+            self.assertEqual(db.execute(
+                "SELECT exchange_order_id FROM exchange_fills WHERE id=1"
+            ).fetchone()[0], "exchange-1")
+
+    def test_runtime_preflight_preserves_pending_operator_stop(self):
+        target = self.root / "migrated.db"
+        database.migrate(self.source, target)
+        with sqlite3.connect(target) as db:
+            db.execute(
+                "UPDATE operating_state SET desired_state='STOPPED',status='STOPPING'"
+            )
+        database.startup(target)
+        with sqlite3.connect(target) as db:
+            self.assertEqual(db.execute(
+                "SELECT desired_state,status FROM operating_state"
+            ).fetchone(), ("STOPPED", "STOPPING"))
+
+    def test_service_database_guard_rejects_missing_and_empty_files(self):
+        from onyx_quantx.paper import PaperBroker
+
+        missing = self.root / "missing.db"
+        empty = self.root / "empty.db"
+        empty.touch()
+        with patch.dict(os.environ, {"ONYX_REQUIRE_EXISTING_DB": "true"}):
+            for path in (missing, empty):
+                with self.subTest(path=path), self.assertRaises(RuntimeError):
+                    PaperBroker(db_path=path)
+        self.assertFalse(missing.exists())
+        self.assertEqual(empty.stat().st_size, 0)
+
+    def test_service_database_connections_never_recreate_a_removed_database(self):
+        from onyx_quantx.paper import PaperBroker
+
+        target = self.root / "migrated.db"
+        database.migrate(self.source, target)
+        with patch.dict(os.environ, {"ONYX_REQUIRE_EXISTING_DB": "true"}):
+            broker = PaperBroker(db_path=target)
+            target.unlink()
+            with self.assertRaises((RuntimeError, sqlite3.OperationalError)):
+                broker.snapshot()
+        self.assertFalse(target.exists())
 
 
 @unittest.skipUnless(os.geteuid() == 0, "root check is exercised with mocked host tools")
@@ -217,6 +301,7 @@ if [[ "$1" == show ]]; then
     --property=LoadState) echo loaded ;;
     --property=ActiveState) echo "${FAKE_ACTIVE_STATE:-inactive}" ;;
     --property=MainPID) echo 0 ;;
+    --property=TasksCurrent) echo "${FAKE_TASKS_CURRENT:-0}" ;;
   esac
 fi
 """)
@@ -242,9 +327,21 @@ echo "useradd $*" >> "$LOG"
 touch "$FIXTURE_ROOT_FOR_ID/${@: -1}"
 """)
         self._command("chown", "#!/bin/bash\nexit 0\n")
+        self._command("mv", """#!/bin/bash
+args=("$@")
+target="${args[-1]}"
+if [[ -n "${FAIL_LINK_TARGET:-}" && "$target" == "$FAIL_LINK_TARGET" &&
+      ! -e "${FAIL_LINK_MARKER:-}" ]]; then
+  touch "$FAIL_LINK_MARKER"
+  exit 1
+fi
+exec /bin/mv "$@"
+""")
         self._command("install", """#!/usr/bin/python3
 import os, shutil, sys
 args=sys.argv[1:]
+with open(os.environ["LOG"], "a") as log:
+    log.write("install " + " ".join(args) + "\\n")
 directory='-d' in args
 paths=[]
 i=0
@@ -351,6 +448,17 @@ exec "$REAL_PYTHON" "$@"
         self.assertLess(stop_dashboard, backup)
         self.assertTrue(any(line.startswith("useradd --system") for line in lines))
         self.assertTrue(any(line.startswith("groupadd --system") for line in lines))
+        self.assertIn(
+            "systemctl stop onyx-quantx-demo-check.service", lines
+        )
+        self.assertIn(
+            "systemctl mask --force onyx-quantx-demo-check.service", lines
+        )
+        self.assertIn(
+            "install -d -m 750 -o root -g onyx "
+            f"{self.root / 'state'} {self.root / 'state/databases'}",
+            lines,
+        )
         self.assertFalse(any("systemctl start" in line for line in lines))
         active = self.root / "state/active/onyx.db"
         with sqlite3.connect(active) as db:
@@ -369,6 +477,15 @@ exec "$REAL_PYTHON" "$@"
         self.assertFalse((self.root / "backups").exists())
         self.assertFalse((self.root / "state").exists())
 
+    def test_orphan_service_tasks_prevent_backup_and_release_changes(self):
+        result = self._run(
+            "upgrade-release.sh", "release-v1", "fixture", FAKE_TASKS_CURRENT="1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tasks 1", result.stderr)
+        self.assertFalse((self.root / "backups").exists())
+        self.assertFalse((self.root / "state").exists())
+
     def test_failed_migration_leaves_previous_release_and_database_untouched(self):
         result = self._run(
             "upgrade-release.sh", "release-v1", "fixture", FAIL_MIGRATION="1",
@@ -381,6 +498,20 @@ exec "$REAL_PYTHON" "$@"
         with sqlite3.connect(backups[0]) as db:
             self.assertEqual(db.execute("SELECT cash FROM account").fetchone()[0], 73)
         self.assertFalse(any("systemctl start" in line for line in self.log.read_text().splitlines()))
+
+    def test_failed_upgrade_pointer_activation_restores_original_links(self):
+        result = self._run(
+            "upgrade-release.sh", "release-v1", "fixture",
+            FAIL_LINK_TARGET=str(self.root / "state/active"),
+            FAIL_LINK_MARKER=str(self.root / "failed-once"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("original release and database pointers restored", result.stderr)
+        for pointer in (
+            self.prefix / "current", self.prefix / "previous",
+            self.root / "state/active",
+        ):
+            self.assertFalse(pointer.is_symlink(), pointer)
 
     def test_unsafe_existing_service_identity_is_rejected(self):
         self._command("getent", """#!/bin/bash
@@ -428,6 +559,23 @@ fi
         self.assertEqual((self.root / "state/active").resolve(), active)
         with sqlite3.connect(active / "onyx.db") as db:
             self.assertEqual(db.execute("SELECT cash FROM account").fetchone()[0], 73)
+
+    def test_failed_rollback_pointer_switch_restores_original_links(self):
+        result = self._run("upgrade-release.sh", "release-v1", "fixture")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        current = (self.prefix / "current").resolve()
+        previous = (self.prefix / "previous").resolve()
+        active = (self.root / "state/active").resolve()
+        result = self._run(
+            "rollback-release.sh",
+            FAIL_LINK_TARGET=str(self.prefix / "previous"),
+            FAIL_LINK_MARKER=str(self.root / "failed-once"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("original release pointers restored", result.stderr)
+        self.assertEqual((self.prefix / "current").resolve(), current)
+        self.assertEqual((self.prefix / "previous").resolve(), previous)
+        self.assertEqual((self.root / "state/active").resolve(), active)
 
 
 if __name__ == "__main__":
