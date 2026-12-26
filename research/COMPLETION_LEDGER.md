@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-dashboard-live`
-**Head:** `e94ad03`
-**PR:** #16
+**Branch:** `copilot/onyx-ledger-final`
+**Head:** `d06267d`
+**PR:** #17
 **Updated:** 2026-12-26
 
 ## Completed
@@ -15,6 +15,8 @@
 - Persistent live performance snapshots for equity, PnL, fees, funding and drawdown.
 - Verified protection resizing and replacement for partial-fill quantity changes.
 - Dashboard displays live performance, PnL, fees and funding from persisted snapshots.
+- VST demo acceptance runner and machine-readable redacted report output.
+- Reproducible install, upgrade and rollback release scripts.
 - Persistent START/STOP controls and restart disarming.
 - Live market, account, position and open-order reconciliation.
 - Partial-fill terminal-state reconciliation and protection quantity readback.
@@ -27,13 +29,14 @@
 ## Remaining implementation
 
 - LIVE_ENTRY_VERIFIED external approval remains blocked.
-- Real BingX demo and production lifecycle evidence.
+- Real BingX demo lifecycle evidence.
+- Production account authentication and VPS deployment.
 - Hosted CI approval and green required checks.
 - VPS deployment and restore verification.
 
 ## Latest local validation
 
-- 157 tests passed.
+- 161 tests passed with unittest and pytest.
 - Ruff passed.
 - mypy passed.
 - Bandit passed.
@@ -49,6 +52,6 @@
 
 ## Exact next task
 
-Complete the remaining owner-independent dashboard and deployment acceptance
-paths, then preserve real BingX verification as the sole external engineering
-blocker.
+Execute the owner-side BingX VST acceptance runner with demo credentials,
+then verify the VPS install/upgrade/rollback run. Hosted Actions approval and
+real demo credentials remain external blockers.

@@ -43,6 +43,21 @@ The initial trading limits are configurable and implemented as 0.5% risk per
 trade, 10% maximum position, 30% aggregate exposure, 2% daily loss, 8%
 drawdown, 0.1% estimated fees, 0.05% slippage and USD 5 minimum notional.
 
+## Demo acceptance
+
+Run the read-only VST preflight or controlled acceptance runner:
+
+```bash
+python -m onyx_quantx.bingx_acceptance \
+  --output /tmp/onyx-demo-readonly.json
+python -m onyx_quantx.bingx_acceptance \
+  --execute --symbol BTC-USDT --quantity 0.001 \
+  --output /tmp/onyx-demo-acceptance.json
+```
+
+`--execute` is accepted only with VST demo mode, demo credentials and
+`LIVE_TRADING_ENABLED=false`. The runner never targets the production host.
+
 ## Setup
 
 ```bash

@@ -102,6 +102,43 @@ remains open, or any order remains after flattening. Inspect and manage
 uncertain exchange state directly on BingX. Keep the dashboard on loopback; use
 an SSH tunnel or an authenticated HTTPS reverse proxy.
 
+## Demo acceptance runner
+
+The runner is read-only unless `--execute` is supplied. It refuses production
+configuration, missing credentials and missing demo quantity.
+
+```bash
+export BINGX_DEMO_MODE=true
+export BINGX_BASE_URL=https://open-api-vst.bingx.com
+export LIVE_TRADING_ENABLED=false
+export DEMO_TRADING_ENABLED=true
+python -m onyx_quantx.bingx_acceptance \
+  --symbol BTC-USDT \
+  --output /tmp/onyx-demo-readonly.json
+python -m onyx_quantx.bingx_acceptance \
+  --execute --symbol BTC-USDT --quantity 0.001 \
+  --leverage 5 --margin-mode ISOLATED \
+  --output /tmp/onyx-demo-acceptance.json
+```
+
+The report contains redacted status evidence only. Keep the report owner-side;
+do not upload credentials or raw exchange payloads. Process restart and fresh
+START remain separate engine actions and are not claimed by the runner.
+
+## Release installation, upgrade and rollback
+
+Installation and upgrade stop the engine during database backup and migration.
+The database path is preserved and never deleted.
+
+```bash
+sudo deploy/install-release.sh <tag-or-commit> <owner-repository-url>
+sudo deploy/upgrade-release.sh <tag-or-commit> <owner-repository-url>
+sudo deploy/rollback-release.sh <previous-tag-or-commit> <owner-repository-url>
+```
+
+These scripts do not write API credentials or change `TRADING_MODE`,
+`LIVE_TRADING_ENABLED` or `DEMO_TRADING_ENABLED`.
+
 ## Backup, restore and rollback
 
 Back up the database separately from credentials. Stop both services before a
