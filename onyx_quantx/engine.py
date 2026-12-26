@@ -37,6 +37,7 @@ from .strategies import (
 TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 LIVE_ENTRY_VERIFIED = False
+DEMO_ENTRY_VERIFIED = False
 
 
 def candle_frame(rows, timeframe):
@@ -366,12 +367,12 @@ class PaperTradingEngine:
 
 
 class LiveTradingEngine:
-    """Fail-closed BingX production engine."""
+    """Fail-closed BingX live or demo engine."""
 
     def __init__(self, venue="bingx", symbols=None):
         CFG.validate()
-        if CFG.mode != "LIVE":
-            raise RuntimeError("LiveTradingEngine requires TRADING_MODE=LIVE")
+        if CFG.mode not in {"LIVE", "DEMO"}:
+            raise RuntimeError("LiveTradingEngine requires TRADING_MODE=LIVE or DEMO")
         self.state = ExchangeStateStore(CFG.db_path)
         self.state.stop_on_engine_start()
         if not CFG.live_credentials_configured:
@@ -385,6 +386,8 @@ class LiveTradingEngine:
             enabled=True,
             client=self.client,
         )
+        self.environment = "DEMO_VST" if CFG.mode == "DEMO" else "PRODUCTION"
+        self.currency = "VST" if CFG.mode == "DEMO" else "USDT"
         self.venue = Venue(venue)
         self.stream = BingXStream(self.client, self.state)
         self.ready = False
@@ -393,9 +396,9 @@ class LiveTradingEngine:
     def reconcile(self):
         """Authenticate and reconcile all authoritative BingX state."""
         server_time = self.client.sync_time()
-        balance_payload = self.client.account_balance(currency="USDT")
-        positions_payload = self.client.positions(currency="USDT")
-        orders_payload = self.client.open_orders(currency="USDT")
+        balance_payload = self.client.account_balance(currency=getattr(self,"currency","USDT"))
+        positions_payload = self.client.positions(currency=getattr(self,"currency","USDT"))
+        orders_payload = self.client.open_orders(currency=getattr(self,"currency","USDT"))
         contracts_payload = self.client.contracts()
         mode_payload = self.client.position_mode()
 
@@ -407,10 +410,13 @@ class LiveTradingEngine:
             raise RuntimeError("BingX account balance response is unavailable")
         matches = [
             item for item in balance_data
-            if isinstance(item, dict) and item.get("asset") == "USDT"
+            if isinstance(item, dict) and item.get("asset") == getattr(self,"currency","USDT")
         ]
         if len(matches) != 1:
-            raise RuntimeError("BingX USDT account balance is unavailable")
+            currency = getattr(self, "currency", "USDT")
+            raise RuntimeError(
+                f"BingX {currency} account balance is unavailable"
+            )
         balance_data = matches[0]
         if not isinstance(position_data, list):
             raise RuntimeError("BingX positions response is unavailable")
@@ -420,7 +426,7 @@ class LiveTradingEngine:
             raise RuntimeError("BingX contract metadata is unavailable")
 
         aliases = {
-            "asset": balance_data.get("asset", "USDT"),
+            "asset": balance_data.get("asset", getattr(self,"currency","USDT")),
             "balance": balance_data.get("balance"),
             "equity": balance_data.get("equity"),
             "availableMargin": balance_data.get("availableMargin"),
@@ -511,7 +517,7 @@ class LiveTradingEngine:
                 )
                 self.state.record_engine_health(
                     "HALTED",
-                    exchange="PRODUCTION",
+                    exchange=getattr(self,"environment","PRODUCTION"),
                     market_data="UNAVAILABLE",
                     reconciled=True,
                     error_type="UNVERIFIED_PROTECTION",
@@ -572,7 +578,7 @@ class LiveTradingEngine:
             self.ready = False
             self.state.record_engine_health(
                 "AUTH_BLOCKED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 reconciled=True,
                 error_type="MARKET_DATA_UNAVAILABLE",
@@ -594,7 +600,7 @@ class LiveTradingEngine:
             operating_status = "STOPPED"
         self.state.record_engine_health(
             operating_status,
-            exchange="PRODUCTION",
+            exchange=getattr(self,"environment","PRODUCTION"),
             market_data=market_health,
             reconciled=True,
             scan_completed=True,
@@ -608,6 +614,65 @@ class LiveTradingEngine:
             "contracts": len(contract_data),
             "active_contracts": len(active_symbols),
             "position_mode": mode_payload.get("data"),
+        }
+
+    def monitor_positions(self):
+        snapshot = self.state.live_snapshot()
+        account = snapshot["account"]
+        if account is None:
+            raise RuntimeError("live account snapshot is unavailable")
+        monitored = []
+        for position in snapshot["positions"]:
+            try:
+                quantity = Decimal(str(position["quantity"]))
+                mark = Decimal(str(
+                    position["mark_price"] or position["entry_price"]
+                ))
+                entry = Decimal(str(position["entry_price"]))
+                initial_margin = Decimal(str(position["initial_margin"]))
+            except (ArithmeticError, KeyError, TypeError, ValueError):
+                raise RuntimeError("live position monitoring data is invalid")
+            if not quantity or not quantity.is_finite() or not mark.is_finite():
+                continue
+            absolute_quantity = abs(quantity)
+            protections = [
+                item for item in snapshot["protections"]
+                if item["symbol"] == position["symbol"]
+                and item["verified"] == 1
+                and Decimal(str(item["quantity"])) == absolute_quantity
+            ]
+            protection_types = {
+                item["protection_type"] for item in protections
+            }
+            if protection_types != {"STOP_LOSS", "TAKE_PROFIT"}:
+                self.state.set_emergency_halt(
+                    True,
+                    f"Live protection mismatch for {position['symbol']}",
+                )
+                raise RuntimeError("Live protection mismatch")
+            monitored.append({
+                "symbol": position["symbol"],
+                "position_side": position["position_side"],
+                "quantity": str(absolute_quantity),
+                "entry_price": str(entry),
+                "mark_price": str(mark),
+                "initial_margin": str(initial_margin),
+                "unrealised_pnl": str(position["unrealized_pnl"]),
+                "stop_loss": next(
+                    item["trigger_price"] for item in protections
+                    if item["protection_type"] == "STOP_LOSS"
+                ),
+                "take_profit": next(
+                    item["trigger_price"] for item in protections
+                    if item["protection_type"] == "TAKE_PROFIT"
+                ),
+            })
+        return {
+            "equity": str(account["equity"]),
+            "available_margin": str(account["available_margin"]),
+            "realised_pnl": str(account["realized_pnl"]),
+            "unrealised_pnl": str(account["unrealized_pnl"]),
+            "positions": monitored,
         }
 
     @staticmethod
@@ -714,7 +779,7 @@ class LiveTradingEngine:
         if control["desired_state"] != "RUNNING":
             return {
                 "timestamp": time.time(),
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "STOPPED",
                 "reconciliation": reconciliation,
                 "live_trading_enabled": True,
@@ -724,7 +789,7 @@ class LiveTradingEngine:
         if emergency:
             return {
                 "timestamp": time.time(),
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "HALTED",
                 "reason": control["halt_reason"],
                 "live_trading_enabled": True,
@@ -735,35 +800,60 @@ class LiveTradingEngine:
         except Exception as exc:
             self.state.record_engine_health(
                 "ERROR",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 error_type=type(exc).__name__,
             )
             return {
                 "timestamp": time.time(),
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "RECONCILIATION_ERROR",
                 "error_type": type(exc).__name__,
                 "live_trading_enabled": True,
             }
 
-        if not LIVE_ENTRY_VERIFIED:
+        entry_verified = (
+            DEMO_ENTRY_VERIFIED
+            if CFG.mode == "DEMO"
+            else LIVE_ENTRY_VERIFIED
+        )
+        if not entry_verified:
             self.state.set_emergency_halt(
                 True,
-                "Live entry disabled: risk and protection lifecycle not verified",
+                (
+                    "Demo entry disabled: risk and protection lifecycle not verified"
+                    if CFG.mode == "DEMO"
+                    else "Live entry disabled: risk and protection lifecycle not verified"
+                ),
             )
             self.state.record_engine_health(
                 "HALTED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 error_type="LIVE_ENTRY_UNVERIFIED",
             )
             return {
                 "timestamp": time.time(),
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "HALTED",
-                "reason": "Live entry disabled: risk and protection lifecycle not verified",
+                "reason": (
+                    "Demo entry disabled: risk and protection lifecycle not verified"
+                    if CFG.mode == "DEMO"
+                    else "Live entry disabled: risk and protection lifecycle not verified"
+                ),
                 "live_trading_enabled": False,
+            }
+
+        try:
+            position_monitor = self.monitor_positions()
+        except Exception as exc:
+            return {
+                "timestamp": time.time(),
+                "mode": getattr(CFG, "mode", "LIVE"),
+                "status": "HALTED",
+                "reason": "Position monitoring failed",
+                "error_type": type(exc).__name__,
+                "live_trading_enabled": True,
             }
 
         snapshot = self.state.live_snapshot()
@@ -774,7 +864,7 @@ class LiveTradingEngine:
         if account_age > 30:
             self.state.record_engine_health(
                 "HALTED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 reconciled=False,
                 error_type="STALE_ACCOUNT_SNAPSHOT",
@@ -803,7 +893,7 @@ class LiveTradingEngine:
             except Exception as exc:
                 return {
                     "timestamp": time.time(),
-                    "mode": "LIVE",
+                    "mode": CFG.mode,
                     "status": "MARKET_SCAN_ERROR",
                     "error_type": type(exc).__name__,
                     "live_order_submitted": False,
@@ -862,7 +952,7 @@ class LiveTradingEngine:
                 results.append({
                     "venue": "bingx",
                     "symbol": symbol,
-                    "mode": "LIVE",
+                    "mode": CFG.mode,
                     "bid": snap["bid"],
                     "ask": snap["ask"],
                     "signal": signal.__dict__,
@@ -873,7 +963,7 @@ class LiveTradingEngine:
             except Exception as exc:
                 results.append({
                     "symbol": symbol,
-                    "mode": "LIVE",
+                    "mode": CFG.mode,
                     "status": "SCAN_ERROR",
                     "error_type": type(exc).__name__,
                     "live_order_submitted": False,
@@ -881,16 +971,17 @@ class LiveTradingEngine:
 
         self.state.record_engine_health(
             "RUNNING",
-            exchange="PRODUCTION",
+            exchange=getattr(self,"environment","PRODUCTION"),
             market_data="HEALTHY",
             reconciled=True,
             scan_completed=True,
         )
         return {
             "timestamp": time.time(),
-            "mode": "LIVE",
+            "mode": CFG.mode,
             "currency": "USD",
             "account": snapshot["account"],
+            "position_monitor": position_monitor,
             "results": results,
             "live_trading_enabled": True,
         }
@@ -1221,7 +1312,7 @@ class LiveTradingEngine:
             )
             self.state.record_engine_health(
                 "HALTED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="HEALTHY",
                 error_type="AMBIGUOUS_ENTRY_OUTCOME",
             )
@@ -1243,7 +1334,7 @@ class LiveTradingEngine:
             )
             self.state.record_engine_health(
                 "HALTED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="HEALTHY",
                 error_type="UNVERIFIED_FILL",
             )
@@ -1350,7 +1441,7 @@ class LiveTradingEngine:
             )
             self.state.record_engine_health(
                 "HALTED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="HEALTHY",
                 error_type=protection_error_type or "UNVERIFIED_PROTECTION",
             )
@@ -1379,7 +1470,7 @@ class LiveTradingEngine:
         interval = float(interval or CFG.scan_interval)
         self.state.record_engine_health(
             "RECONCILING",
-            exchange="PRODUCTION",
+            exchange=getattr(self,"environment","PRODUCTION"),
             market_data="NOT_OBSERVED",
         )
         try:
@@ -1387,12 +1478,12 @@ class LiveTradingEngine:
         except Exception as exc:
             self.state.record_engine_health(
                 "AUTH_BLOCKED",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 error_type=type(exc).__name__,
             )
             print(json.dumps({
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "LIVE CONFIGURED — AUTHENTICATION BLOCKED",
                 "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
@@ -1416,7 +1507,7 @@ class LiveTradingEngine:
                 self.state.record_engine_health(
                     "HALTED" if self.state.operating_state()["emergency_halt"]
                     else "STOPPED",
-                    exchange="PRODUCTION",
+                    exchange=getattr(self,"environment","PRODUCTION"),
                     market_data="NOT_OBSERVED",
                 )
                 time.sleep(interval)
@@ -1432,12 +1523,12 @@ class LiveTradingEngine:
                 )
                 self.state.record_engine_health(
                     "HALTED",
-                    exchange="PRODUCTION",
+                    exchange=getattr(self,"environment","PRODUCTION"),
                     market_data="UNAVAILABLE",
                     error_type=type(exc).__name__,
                 )
                 print(json.dumps({
-                    "mode": "LIVE",
+                    "mode": CFG.mode,
                     "status": "HALTED",
                     "error_type": type(exc).__name__,
                 }), file=sys.stderr, flush=True)
@@ -1451,12 +1542,12 @@ class LiveTradingEngine:
         except Exception as exc:
             self.state.record_engine_health(
                 "ERROR",
-                exchange="PRODUCTION",
+                exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="DEGRADED",
                 error_type=type(exc).__name__,
             )
             print(json.dumps({
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "status": "PRIVATE_STREAM_ERROR",
                 "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
@@ -1472,7 +1563,7 @@ class LiveTradingEngine:
         }
 
         def read_orders():
-            orders = self.client.open_orders(currency="USDT").get("data")
+            orders = self.client.open_orders(currency=getattr(self,"currency","USDT")).get("data")
             if not isinstance(orders, list) or not all(
                 isinstance(order, dict) for order in orders
             ):
@@ -1530,7 +1621,7 @@ class LiveTradingEngine:
                 f"STOP entry cancellation unconfirmed: {type(exc).__name__}",
             )
             print(json.dumps({
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "event": "STOP_CANCEL_ERROR",
                 "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
@@ -1546,7 +1637,7 @@ class LiveTradingEngine:
                 )
             return
         try:
-            positions = self.client.positions(currency="USDT").get("data")
+            positions = self.client.positions(currency=getattr(self,"currency","USDT")).get("data")
             if not isinstance(positions, list):
                 raise ValueError("STOP positions unavailable")
             position_ids = []
@@ -1561,7 +1652,7 @@ class LiveTradingEngine:
                     position_ids.append(str(position_id))
             for position_id in position_ids:
                 self.client.close_position(position_id)
-            positions = self.client.positions(currency="USDT").get("data")
+            positions = self.client.positions(currency=getattr(self,"currency","USDT")).get("data")
             if not isinstance(positions, list):
                 raise ValueError("STOP positions unavailable after close")
             self.state.reconcile_positions(positions)
@@ -1579,7 +1670,7 @@ class LiveTradingEngine:
                 f"STOP reconciliation failed: {type(exc).__name__}",
             )
             print(json.dumps({
-                "mode": "LIVE",
+                "mode": CFG.mode,
                 "event": "STOP_POSITION_ERROR",
                 "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)

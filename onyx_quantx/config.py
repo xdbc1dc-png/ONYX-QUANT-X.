@@ -2,7 +2,7 @@ import math
 import os
 from dataclasses import dataclass, field
 
-from .bingx_client import PRODUCTION_BASE_URL
+from .bingx_client import PRODUCTION_BASE_URL, VST_BASE_URL
 
 
 def _env_bool(name, default):
@@ -39,6 +39,9 @@ class Config:
     live_trading_enabled: bool = field(
         default_factory=lambda: _env_bool("LIVE_TRADING_ENABLED", "false")
     )
+    demo_trading_enabled: bool = field(
+        default_factory=lambda: _env_bool("DEMO_TRADING_ENABLED", "false")
+    )
     bingx_demo_mode: bool = field(
         default_factory=lambda: _env_bool("BINGX_DEMO_MODE", "false")
     )
@@ -58,8 +61,19 @@ class Config:
 
     def validate(self):
         mode = self.mode.strip().upper()
-        if mode not in {"PAPER", "LIVE"}:
-            raise RuntimeError("TRADING_MODE must be LIVE or PAPER.")
+        if mode not in {"PAPER", "DEMO", "LIVE"}:
+            raise RuntimeError("TRADING_MODE must be LIVE, DEMO or PAPER.")
+        if mode == "DEMO":
+            if not self.bingx_demo_mode:
+                raise RuntimeError("DEMO mode requires BINGX_DEMO_MODE=true.")
+            if not self.demo_trading_enabled:
+                raise RuntimeError("BingX demo trading is disabled.")
+            if self.live_trading_enabled:
+                raise RuntimeError("LIVE_TRADING_ENABLED must be false in DEMO mode.")
+            if self.bingx_base_url != VST_BASE_URL:
+                raise RuntimeError(
+                    "DEMO mode requires BINGX_BASE_URL=https://open-api-vst.bingx.com"
+                )
         if mode == "LIVE":
             if self.bingx_demo_mode:
                 raise RuntimeError("Live trading cannot use BingX demo mode.")

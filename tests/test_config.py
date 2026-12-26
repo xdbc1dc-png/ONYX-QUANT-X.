@@ -33,6 +33,32 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config(scan_interval=1).validate()
 
+    def test_demo_mode_requires_vst_and_separate_demo_enablement(self):
+        demo = Config(
+            mode="DEMO",
+            bingx_demo_mode=True,
+            demo_trading_enabled=True,
+            live_trading_enabled=False,
+            bingx_base_url="https://open-api-vst.bingx.com",
+        ).validate()
+        self.assertEqual(demo.mode, "DEMO")
+        self.assertTrue(demo.demo_trading_enabled)
+        with self.assertRaisesRegex(RuntimeError, "demo trading is disabled"):
+            Config(
+                mode="DEMO",
+                bingx_demo_mode=True,
+                demo_trading_enabled=False,
+                bingx_base_url="https://open-api-vst.bingx.com",
+            ).validate()
+        with self.assertRaisesRegex(RuntimeError, "LIVE_TRADING_ENABLED"):
+            Config(
+                mode="DEMO",
+                bingx_demo_mode=True,
+                demo_trading_enabled=True,
+                live_trading_enabled=True,
+                bingx_base_url="https://open-api-vst.bingx.com",
+            ).validate()
+
     def test_empty_symbol_allowlist_uses_dynamic_exchange_universe(self):
         self.assertEqual(Config(symbols=()).validate().symbols, ())
 

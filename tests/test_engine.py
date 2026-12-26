@@ -447,6 +447,69 @@ class LiveEntryFinalizationTests(unittest.TestCase):
                 "response": {"executedQty": quantity},
             }))
 
+class LivePositionMonitorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = ExchangeStateStore(Path(temp.name) / "live.db")
+        self.state.save_account_snapshot({
+            "asset": "USDT",
+            "balance": "100",
+            "equity": "103",
+            "availableMargin": "90",
+            "usedMargin": "13",
+            "frozenMargin": "0",
+            "unrealizedProfit": "3",
+            "realizedProfit": "0",
+        })
+        self.state.reconcile_positions([{
+            "symbol": "BTC-USDT",
+            "positionId": "position-1",
+            "positionSide": "LONG",
+            "positionAmt": "0.01",
+            "availableAmt": "0.01",
+            "avgPrice": "100",
+            "markPrice": "103",
+            "liquidationPrice": "80",
+            "leverage": 5,
+            "initialMargin": "20",
+            "unrealizedProfit": "3",
+            "realisedProfit": "0",
+            "isolated": True,
+        }])
+        self.state.save_protection_order(
+            "stop-1", "STOP_LOSS", "BTC-USDT", "SELL",
+            "0.01", "95", status="NEW", verified=True,
+        )
+        self.state.save_protection_order(
+            "take-1", "TAKE_PROFIT", "BTC-USDT", "SELL",
+            "0.01", "110", status="NEW", verified=True,
+        )
+        self.engine = object.__new__(LiveTradingEngine)
+        self.engine.state = self.state
+
+    def test_monitor_returns_fresh_account_and_position_metrics(self):
+        report = self.engine.monitor_positions()
+        self.assertEqual(Decimal(report["equity"]), Decimal(103))
+        self.assertEqual(
+            Decimal(report["positions"][0]["unrealised_pnl"]),
+            Decimal(3),
+        )
+        self.assertEqual(report["positions"][0]["stop_loss"], "95")
+        self.assertEqual(report["positions"][0]["take_profit"], "110")
+
+    def test_monitor_halts_on_missing_or_wrong_quantity_protection(self):
+        self.state.save_protection_order(
+            "stop-1", "STOP_LOSS", "BTC-USDT", "SELL",
+            "0.005", "95", status="NEW", verified=True,
+        )
+        with self.assertRaisesRegex(RuntimeError, "Live protection mismatch"):
+            self.engine.monitor_positions()
+        self.assertEqual(
+            self.state.operating_state()["emergency_halt"], 1,
+        )
+
+
 class DeterministicLiveSimulatorTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

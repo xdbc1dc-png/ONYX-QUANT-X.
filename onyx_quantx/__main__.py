@@ -30,7 +30,7 @@ def main():
         return
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    if CFG.mode == "LIVE":
+    if CFG.mode in {"LIVE", "DEMO"}:
         engine = LiveTradingEngine(args.venue, symbols)
     else:
         engine = PaperTradingEngine(args.venue, symbols)

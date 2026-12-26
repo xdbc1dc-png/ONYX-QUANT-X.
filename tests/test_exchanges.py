@@ -231,6 +231,18 @@ class LiveExchangeGatewayTests(unittest.TestCase):
         result = gateway.fetch_order("123", "BTC/USDT:USDT")
         self.assertEqual(result["state"], "PARTIALLY_FILLED")
 
+    def test_demo_gateway_accepts_vst_only_with_explicit_mode(self):
+        class Client:
+            def fetch_balance(self):
+                return {"USDT": {"free": 100}}
+
+        gateway = LiveExchangeGateway(enabled=True, client=Client())
+        with patch.dict("os.environ", {
+            "BINGX_DEMO_MODE": "true",
+            "BINGX_BASE_URL": "https://open-api-vst.bingx.com",
+        }):
+            self.assertTrue(gateway._raw_bingx is False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,7 +90,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/state":
             try:
-                if CFG.mode == "LIVE":
+                if CFG.mode in {"LIVE", "DEMO"}:
                     live = live_state.live_snapshot()
                     account = live["account"]
                     if account is None:
@@ -141,8 +141,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "events": [_public_row(row) for row in live["audit_events"]],
                         "operating_state": live_state.operating_state(),
                         "health": live_state.engine_health(),
-                        "mode": "LIVE",
-                        "live_trading_enabled": bool(CFG.live_trading_enabled),
+                        "mode": CFG.mode,
+                        "live_trading_enabled": bool(
+                            CFG.live_trading_enabled
+                            if CFG.mode == "LIVE"
+                            else CFG.demo_trading_enabled
+                            if CFG.mode == "DEMO"
+                            else False
+                        ),
                     }
                 else:
                     state = {
@@ -209,7 +215,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             }.get(action)
             if desired_state is None:
                 raise ValueError("action must be start or stop")
-            if CFG.mode == "LIVE":
+            if CFG.mode in {"LIVE", "DEMO"}:
                 state = live_state.request_operating_state(desired_state)
             else:
                 state = broker.request_operating_state(desired_state)
@@ -234,7 +240,7 @@ def create_server(host=None, port=8765, token=None):
     host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
     token = os.getenv("DASHBOARD_TOKEN") if token is None else token
     validate_binding(host, token)
-    if CFG.mode == "LIVE":
+    if CFG.mode in {"LIVE", "DEMO"}:
         if live_state is None:
             live_state = ExchangeStateStore(str(DB))
     elif broker is None:
