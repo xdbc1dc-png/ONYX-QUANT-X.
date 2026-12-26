@@ -11,6 +11,7 @@
 - Explicit DEMO/VST mode with separate activation flag.
 - Live position monitor with account, PnL and protection verification.
 - START refuses persistence unless exchange reconciliation and engine heartbeat are fresh and READY.
+- Deployment migration and dashboard healthcheck entrypoints.
 - Persistent START/STOP controls and restart disarming.
 - Live market, account, position and open-order reconciliation.
 - Partial-fill terminal-state reconciliation and protection quantity readback.

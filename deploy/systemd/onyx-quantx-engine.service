@@ -11,6 +11,7 @@ WorkingDirectory=/opt/onyx-quantx
 EnvironmentFile=-/etc/onyx-quantx/engine.env
 EnvironmentFile=-/etc/onyx-quantx/credentials.env
 Environment=ONYX_DB_PATH=/var/lib/onyx-quantx/onyx.db
+ExecStartPre=/opt/onyx-quantx/deploy/migrate.sh
 ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx --service
 Restart=always
 RestartSec=5

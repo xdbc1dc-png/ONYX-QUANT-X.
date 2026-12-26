@@ -12,6 +12,7 @@ EnvironmentFile=-/etc/onyx-quantx/engine.env
 UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET
 Environment=PAPER_DB_PATH=/var/lib/onyx-quantx/onyx.db
 ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx.dashboard
+ExecStartPost=/opt/onyx-quantx/deploy/healthcheck.sh
 Restart=always
 RestartSec=5
 UMask=0077
