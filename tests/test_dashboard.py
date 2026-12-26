@@ -40,7 +40,15 @@ class DashboardSecurityTests(unittest.TestCase):
     def test_start_stop_controls_persist_state_and_reject_cross_origin(self):
         with tempfile.TemporaryDirectory() as tmp:
             broker = PaperBroker(db_path=f"{tmp}/paper.db")
-            with patch.object(dashboard, "broker", broker):
+            paper_cfg = SimpleNamespace(
+                mode="PAPER",
+                db_path=f"{tmp}/paper.db",
+                starting_cash_usd=100,
+                live_trading_enabled=False,
+            )
+            with patch.object(dashboard, "broker", broker), patch.object(
+                dashboard, "CFG", paper_cfg
+            ):
                 server = dashboard.create_server("127.0.0.1", 0)
                 thread = threading.Thread(target=server.serve_forever)
                 thread.start()

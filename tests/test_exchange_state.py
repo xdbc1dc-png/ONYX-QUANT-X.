@@ -45,6 +45,135 @@ class ExchangeStateStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid exchange order state"):
             self.store.transition("onyx-3", "COMPLETED")
 
+    def test_live_account_snapshot_and_positions_are_exchange_reconciled(self):
+        account = {
+            "asset": "USDT",
+            "balance": "100.0",
+            "equity": "103.0",
+            "availableMargin": "90.0",
+            "usedMargin": "10.0",
+            "frozenMargin": "0.0",
+            "unrealizedProfit": "3.0",
+            "realizedProfit": "0.0",
+            "shortUid": "12345",
+        }
+        snapshot = self.store.save_account_snapshot(account)
+        self.assertEqual(snapshot["equity"], 103.0)
+        self.assertEqual(snapshot["short_uid"], "12345")
+
+        position = {
+            "symbol": "BTC-USDT",
+            "positionId": "position-1",
+            "positionSide": "LONG",
+            "positionAmt": "0.01",
+            "availableAmt": "0.01",
+            "avgPrice": "100000",
+            "markPrice": "100300",
+            "liquidationPrice": "80000",
+            "leverage": 5,
+            "initialMargin": "200",
+            "unrealizedProfit": "3",
+            "realisedProfit": "0",
+            "isolated": True,
+        }
+        rows = self.store.reconcile_positions([position])
+        self.assertEqual(rows[0]["position_id"], "position-1")
+        self.assertEqual(rows[0]["position_side"], "LONG")
+        self.assertEqual(rows[0]["mark_price"], 100300.0)
+        self.assertEqual(self.store.reconcile_positions([]), [])
+        self.assertEqual(self.store.live_snapshot()["positions"], [])
+
+    def test_income_categories_are_separate_and_deduplicated(self):
+        entries = [
+            {
+                "tranId": "fund-1",
+                "incomeType": "FUNDING_FEE",
+                "income": "-0.2",
+                "asset": "USDT",
+                "time": 1_700_000_000_000,
+                "symbol": "BTC-USDT",
+            },
+            {
+                "tranId": "fee-1",
+                "incomeType": "TRADING_FEE",
+                "income": "-0.1",
+                "asset": "USDT",
+                "time": 1_700_000_000_001,
+            },
+            {
+                "tranId": "pnl-1",
+                "incomeType": "REALIZED_PNL",
+                "income": "1.5",
+                "asset": "USDT",
+                "time": 1_700_000_000_002,
+            },
+        ]
+        self.assertEqual(self.store.record_income(entries), 3)
+        self.assertEqual(self.store.record_income(entries), 0)
+        with self.store._db() as db:
+            categories = db.execute(
+                "SELECT category FROM live_income_ledger ORDER BY category"
+            ).fetchall()
+        self.assertEqual(
+            [row["category"] for row in categories],
+            ["FUNDING_FEE", "REALIZED_PNL", "TRADING_FEE"],
+        )
+
+    def test_running_state_persists_and_emergency_halt_blocks_restart(self):
+        self.assertEqual(
+            self.store.operating_state()["desired_state"], "STOPPED"
+        )
+        self.store.request_operating_state("RUNNING")
+        self.assertEqual(
+            self.store.operating_state()["desired_state"], "RUNNING"
+        )
+        self.store.set_emergency_halt(True, "failed protection verification")
+        with self.assertRaisesRegex(RuntimeError, "emergency halt"):
+            self.store.request_operating_state("RUNNING")
+        self.assertEqual(
+            self.store.operating_state()["status"], "HALTED"
+        )
+        self.store.set_emergency_halt(False)
+        self.assertEqual(
+            self.store.operating_state()["desired_state"], "STOPPED"
+        )
+
+    def test_websocket_fills_are_deduplicated_and_persisted(self):
+        event = {
+            "e": "TRADE_UPDATE",
+            "E": 1_700_000_000_000,
+            "o": {
+                "s": "BTC-USDT",
+                "c": "onyx-fill-1",
+                "S": "BUY",
+                "o": "MARKET",
+                "q": "0.01",
+                "p": "0",
+                "i": "9007199254740999",
+                "x": "TRADE",
+                "X": "PARTIALLY_FILLED",
+                "td": "trade-1",
+                "l": "0.005",
+                "L": "100000",
+                "n": "0.05",
+                "N": "USDT",
+                "rp": "0",
+                "T": 1_700_000_000_000,
+            },
+        }
+        self.assertTrue(self.store.record_websocket_event(event))
+        self.assertFalse(self.store.record_websocket_event(event))
+        orders = self.store.list_orders()
+        self.assertEqual(orders[0]["state"], "PARTIALLY_FILLED")
+        self.assertEqual(orders[0]["exchange_order_id"], "9007199254740999")
+        with self.store._db() as db:
+            execution = db.execute(
+                "SELECT * FROM live_execution_ledger"
+            ).fetchone()
+        self.assertEqual(execution["execution_id"], "trade-1")
+        self.assertEqual(execution["quantity"], 0.005)
+        self.assertEqual(execution["commission"], 0.05)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,8 @@
 import math
 from dataclasses import dataclass
 
+from .futures import ContractSpec, contract_quantity, notional_value
+
 
 @dataclass(frozen=True)
 class RiskLimits:
@@ -180,6 +182,9 @@ class FuturesRiskLimits:
     min_liquidity_usd: float = 1_000_000.0
     max_spread_bps: float = 20.0
     stale_data_after_seconds: float = 30.0
+    estimated_fee_rate: float = .001
+    estimated_slippage_rate: float = .0005
+    minimum_notional: float = 5.0
 
 
 def validate_futures_risk_limits(limits):
@@ -197,6 +202,9 @@ def validate_futures_risk_limits(limits):
         limits.min_liquidity_usd,
         limits.max_spread_bps,
         limits.stale_data_after_seconds,
+        limits.estimated_fee_rate,
+        limits.estimated_slippage_rate,
+        limits.minimum_notional,
     )
     if any(isinstance(value, bool) or not isinstance(value, (int, float))
            or not math.isfinite(value) for value in numeric):
@@ -223,6 +231,14 @@ def validate_futures_risk_limits(limits):
         raise ValueError("invalid max_spread_bps")
     if limits.stale_data_after_seconds <= 0:
         raise ValueError("invalid stale_data_after_seconds")
+    if (
+        limits.estimated_fee_rate < 0
+        or limits.estimated_fee_rate >= 1
+        or limits.estimated_slippage_rate < 0
+        or limits.estimated_slippage_rate >= 1
+        or limits.minimum_notional <= 0
+    ):
+        raise ValueError("invalid execution cost or minimum notional")
     return limits
 
 
@@ -305,4 +321,113 @@ def validate_futures_order(
         "reason": "approved by central futures risk engine",
         "required_margin": required_margin,
         "proposed_notional": proposed_notional,
+    }
+
+
+def size_futures_order(
+    equity,
+    available_margin,
+    reserved_margin,
+    price,
+    stop_distance,
+    leverage,
+    current_exposure,
+    *,
+    quantity_step,
+    minimum_quantity,
+    minimum_notional=None,
+    contract_size=1.0,
+    limits=FuturesRiskLimits(),
+):
+    """Calculate a futures quantity from current equity, stop risk and margin."""
+    inputs = {
+        "equity": equity,
+        "available_margin": available_margin,
+        "reserved_margin": reserved_margin,
+        "price": price,
+        "stop_distance": stop_distance,
+        "leverage": leverage,
+        "current_exposure": current_exposure,
+        "quantity_step": quantity_step,
+        "minimum_quantity": minimum_quantity,
+        "contract_size": contract_size,
+    }
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        for value in inputs.values()
+    ):
+        return _reject("non-finite futures sizing input")
+    if (
+        equity <= 0 or available_margin < 0 or reserved_margin < 0
+        or price <= 0 or stop_distance <= 0 or leverage <= 0
+        or current_exposure < 0 or quantity_step <= 0
+        or minimum_quantity < 0 or contract_size <= 0
+    ):
+        return _reject("invalid futures sizing input")
+    validate_futures_risk_limits(limits)
+
+    minimum_notional = (
+        limits.minimum_notional
+        if minimum_notional is None
+        else minimum_notional
+    )
+    if (
+        isinstance(minimum_notional, bool)
+        or not isinstance(minimum_notional, (int, float))
+        or not math.isfinite(minimum_notional)
+        or minimum_notional <= 0
+    ):
+        return _reject("invalid futures minimum notional")
+
+    stop_fraction = stop_distance / price
+    if not 0 < stop_fraction <= .20:
+        return _reject("invalid stop distance")
+    risk_budget = equity * limits.risk_per_trade
+    cost_fraction = 2 * (
+        limits.estimated_fee_rate + limits.estimated_slippage_rate
+    )
+    risk_notional = risk_budget / (stop_fraction + cost_fraction)
+    single_position_cap = equity * limits.max_position_notional_pct
+    portfolio_cap = (
+        equity * limits.max_portfolio_exposure_pct - current_exposure
+    )
+    margin_cap = max(0.0, available_margin - reserved_margin) * leverage
+    notional = min(
+        risk_notional, single_position_cap, portfolio_cap, margin_cap
+    )
+    if notional < minimum_notional:
+        return _reject("below exchange minimum notional or available capital")
+
+    try:
+        spec = ContractSpec.create(
+            "sizing",
+            contract_size=contract_size,
+            minimum_quantity=minimum_quantity,
+            quantity_step=quantity_step,
+        )
+        quantity = contract_quantity(spec, notional, price)
+        actual_notional = notional_value(spec, quantity, price)
+    except ValueError:
+        return _reject("invalid contract precision metadata")
+    if quantity <= 0 or actual_notional < minimum_notional:
+        return _reject("rounded quantity is below exchange minimum")
+    if actual_notional > notional:
+        return _reject("rounded quantity exceeds portfolio sizing limit")
+
+    actual_notional_float = float(actual_notional)
+    required_margin = actual_notional_float / leverage
+    return {
+        "allowed": True,
+        "reason": "sized within central futures risk limits",
+        "quantity": float(quantity),
+        "notional": actual_notional_float,
+        "required_margin": required_margin,
+        "risk_budget": risk_budget,
+        "risk_notional": risk_notional,
+        "single_position_cap": single_position_cap,
+        "portfolio_cap": max(0.0, portfolio_cap),
+        "margin_cap": margin_cap,
+        "estimated_round_trip_cost": actual_notional_float * cost_fraction,
     }

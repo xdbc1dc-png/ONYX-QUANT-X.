@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from onyx_quantx.config import CFG
+from onyx_quantx.exchange_state import ExchangeStateStore
 from onyx_quantx.paper import PaperBroker
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +19,7 @@ if not WEB.exists():
 DB = Path(CFG.db_path).resolve()
 
 broker = None
+live_state = None
 
 
 def _loopback(host):
@@ -80,18 +82,69 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/state":
             try:
-                state = {
-                    "account": broker.snapshot(),
-                    "trades": broker.history(50),
-                    "events": broker.recent_events(50),
-                    "operating_state": broker.operating_state(),
-                    "health": {
-                        **broker.engine_health(),
-                        "exchange": "public_market_data_only",
-                    },
-                    "mode": "PAPER",
-                    "live_trading_enabled": False,
-                }
+                if CFG.mode == "LIVE":
+                    live = live_state.live_snapshot()
+                    account = live["account"]
+                    if account is None:
+                        account_view = None
+                    else:
+                        account_view = {
+                            "equity": account["equity"],
+                            "available_cash": account["available_margin"],
+                            "cash": account["available_margin"],
+                            "gross_exposure": sum(
+                                abs(float(position["quantity"])
+                                    * float(position["mark_price"] or position["entry_price"]))
+                                for position in live["positions"]
+                            ),
+                            "realised_pnl": account["realized_pnl"],
+                            "unrealised_pnl": account["unrealized_pnl"],
+                            "open_positions": [
+                                {
+                                    "symbol": position["symbol"],
+                                    "side": (
+                                        "long"
+                                        if position["position_side"] == "LONG"
+                                        else "short"
+                                    ),
+                                    "quantity": position["quantity"],
+                                    "entry_price": position["entry_price"],
+                                    "mark_price": position["mark_price"],
+                                    "unrealised_pnl": position["unrealized_pnl"],
+                                    "leverage": position["leverage"],
+                                }
+                                for position in live["positions"]
+                            ],
+                            "position_count": len(live["positions"]),
+                        }
+                    state = {
+                        "account": account_view,
+                        "trades": live["executions"],
+                        "executions": live["executions"],
+                        "open_orders": live["open_orders"],
+                        "income": live["income"],
+                        "positions": live["positions"],
+                        "events": [],
+                        "operating_state": live_state.operating_state(),
+                        "health": live_state.engine_health(),
+                        "mode": "LIVE",
+                        "live_trading_enabled": bool(CFG.live_trading_enabled),
+                    }
+                else:
+                    state = {
+                        "account": broker.snapshot(),
+                        "trades": broker.history(50),
+                        "events": broker.recent_events(50),
+                        "open_orders": [],
+                        "positions": [],
+                        "operating_state": broker.operating_state(),
+                        "health": {
+                            **broker.engine_health(),
+                            "exchange": "public_market_data_only",
+                        },
+                        "mode": "PAPER",
+                        "live_trading_enabled": False,
+                    }
                 self.send_data(
                     json.dumps(state, default=str),
                     "application/json; charset=utf-8",
@@ -142,7 +195,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             }.get(action)
             if desired_state is None:
                 raise ValueError("action must be start or stop")
-            state = broker.request_operating_state(desired_state)
+            if CFG.mode == "LIVE":
+                state = live_state.request_operating_state(desired_state)
+            else:
+                state = broker.request_operating_state(desired_state)
         except (ValueError, TypeError, json.JSONDecodeError):
             body = json.dumps({"error": "invalid control request"})
             self.send_data(body, "application/json; charset=utf-8", status=400)
@@ -160,11 +216,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def create_server(host=None, port=8765, token=None):
-    global broker
+    global broker, live_state
     host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
     token = os.getenv("DASHBOARD_TOKEN") if token is None else token
     validate_binding(host, token)
-    if broker is None:
+    if CFG.mode == "LIVE":
+        if live_state is None:
+            live_state = ExchangeStateStore(str(DB))
+    elif broker is None:
         broker = PaperBroker(db_path=str(DB), starting_cash=CFG.starting_cash_usd)
     server = ThreadingHTTPServer((host, port), DashboardHandler)
     server.dashboard_token = token
