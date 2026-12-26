@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-ledger-final`
-**Head:** `d06267d`
-**PR:** #17
+**Branch:** `copilot/onyx-final-completion`
+**Head:** `cf04be2`
+**PR:** #18
 **Updated:** 2026-12-26
 
 ## Completed
