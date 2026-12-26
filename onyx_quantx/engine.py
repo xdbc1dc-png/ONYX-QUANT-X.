@@ -469,6 +469,25 @@ class LiveTradingEngine:
         income_data = income_payload.get("data")
         if isinstance(income_data, list):
             self.state.record_income(income_data)
+            fees = sum(
+                (
+                    Decimal(str(item["income"]))
+                    for item in income_data
+                    if str(item.get("incomeType")).upper() == "TRADING_FEE"
+                ),
+                Decimal(0),
+            )
+            funding = sum(
+                (
+                    Decimal(str(item["income"]))
+                    for item in income_data
+                    if str(item.get("incomeType")).upper() == "FUNDING_FEE"
+                ),
+                Decimal(0),
+            )
+        else:
+            fees = Decimal(0)
+            funding = Decimal(0)
         try:
             fills_payload = self.client.fill_history(limit=100)
             fills_data = fills_payload.get("data")
@@ -479,6 +498,31 @@ class LiveTradingEngine:
                 "FILL_HISTORY_UNAVAILABLE",
                 details={"exchange": "BingX"},
             )
+        gross_exposure = sum(
+            (
+                abs(
+                    Decimal(str(position["positionAmt"]))
+                    * Decimal(str(position.get(
+                        "markPrice", position.get("avgPrice", 0)
+                    )))
+                )
+                for position in position_data
+                if isinstance(position, dict)
+            ),
+            Decimal(0),
+        )
+        try:
+            self.state.record_performance_snapshot(
+                equity=Decimal(str(aliases["equity"])),
+                available_margin=Decimal(str(aliases["availableMargin"])),
+                realised_pnl=Decimal(str(aliases["realizedProfit"])),
+                unrealised_pnl=Decimal(str(aliases["unrealizedProfit"])),
+                fees=fees,
+                funding=funding,
+                gross_exposure=gross_exposure,
+            )
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            raise RuntimeError("Live performance snapshot could not be verified")
 
         active_symbols = []
         for contract in contract_data:

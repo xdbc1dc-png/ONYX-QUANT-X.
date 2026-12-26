@@ -136,6 +136,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "executions": [_public_row(row) for row in live["executions"]],
                         "open_orders": [_public_row(row) for row in live["open_orders"]],
                         "income": live["income"],
+                        "performance": live["performance"],
                         "positions": [_public_row(row) for row in live["positions"]],
                         "protections": [_public_row(row) for row in live["protections"]],
                         "events": [_public_row(row) for row in live["audit_events"]],

@@ -216,6 +216,20 @@ class ExchangeStateStore:
                     raw_response TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS live_performance_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sampled_at REAL NOT NULL,
+                    equity TEXT NOT NULL,
+                    available_margin TEXT NOT NULL,
+                    realised_pnl TEXT NOT NULL,
+                    unrealised_pnl TEXT NOT NULL,
+                    fees TEXT NOT NULL,
+                    funding TEXT NOT NULL,
+                    gross_exposure TEXT NOT NULL,
+                    daily_pnl TEXT NOT NULL,
+                    drawdown_pct TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS live_audit_events (
                     event_id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL,
@@ -822,6 +836,58 @@ class ExchangeStateStore:
                 (time.time(),),
             )
 
+    def record_performance_snapshot(
+        self, equity, available_margin, realised_pnl, unrealised_pnl,
+        fees=0, funding=0, gross_exposure=0,
+    ):
+        values = {
+            "equity": str(equity),
+            "available_margin": str(available_margin),
+            "realised_pnl": str(realised_pnl),
+            "unrealised_pnl": str(unrealised_pnl),
+            "fees": str(fees),
+            "funding": str(funding),
+            "gross_exposure": str(gross_exposure),
+        }
+        now = time.time()
+        day_start = now - (now % 86400)
+        with self._db() as db:
+            first = db.execute(
+                "SELECT equity FROM live_account_snapshots "
+                "WHERE sampled_at>=? ORDER BY sampled_at ASC LIMIT 1",
+                (day_start,),
+            ).fetchone()
+            peak = db.execute(
+                "SELECT MAX(equity) AS peak FROM live_account_snapshots"
+            ).fetchone()
+            equity_number = self._finite(equity, "performance equity")
+            peak_number = float(peak["peak"]) if peak and peak["peak"] is not None else equity_number
+            day_number = (
+                float(first["equity"]) if first else equity_number
+            )
+            drawdown = (
+                max(0.0, (peak_number - equity_number) / peak_number)
+                if peak_number > 0 else 0.0
+            )
+            db.execute(
+                "INSERT INTO live_performance_snapshots "
+                "(sampled_at,equity,available_margin,realised_pnl,"
+                "unrealised_pnl,fees,funding,gross_exposure,daily_pnl,"
+                "drawdown_pct) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    now,
+                    values["equity"],
+                    values["available_margin"],
+                    values["realised_pnl"],
+                    values["unrealised_pnl"],
+                    values["fees"],
+                    values["funding"],
+                    values["gross_exposure"],
+                    str(equity_number - day_number),
+                    str(drawdown),
+                ),
+            )
+
     def record_risk_decision(
         self, decision_id, symbol, allowed, reason, *, equity=None,
         available_margin=None, reserved_margin=None,
@@ -1037,6 +1103,10 @@ class ExchangeStateStore:
                 "SELECT * FROM live_strategy_signals "
                 "ORDER BY occurred_at DESC LIMIT 100"
             ).fetchall()
+            performance = db.execute(
+                "SELECT * FROM live_performance_snapshots "
+                "ORDER BY sampled_at DESC LIMIT 100"
+            ).fetchall()
             return {
                 "account": dict(account) if account else None,
                 "positions": [dict(row) for row in positions],
@@ -1048,4 +1118,5 @@ class ExchangeStateStore:
                 "audit_events": [dict(row) for row in audits],
                 "risk_decisions": [dict(row) for row in risk_decisions],
                 "strategy_signals": [dict(row) for row in strategy_signals],
+                "performance": [dict(row) for row in performance],
             }

@@ -122,6 +122,32 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(protection["status"], "UNKNOWN")
         self.assertEqual(protection["verified"], 0)
 
+    def test_performance_snapshot_persists_equity_fees_funding_and_pnl(self):
+        self.store.save_account_snapshot({
+            "asset": "USDT",
+            "balance": "100",
+            "equity": "103",
+            "availableMargin": "90",
+            "usedMargin": "13",
+            "frozenMargin": "0",
+            "unrealizedProfit": "3",
+            "realizedProfit": "0",
+        })
+        self.store.record_performance_snapshot(
+            equity="103",
+            available_margin="90",
+            realised_pnl="0",
+            unrealised_pnl="3",
+            fees="0.1",
+            funding="-0.05",
+            gross_exposure="20",
+        )
+        performance = self.store.live_snapshot()["performance"]
+        self.assertEqual(len(performance), 1)
+        self.assertEqual(performance[0]["equity"], "103")
+        self.assertEqual(performance[0]["fees"], "0.1")
+        self.assertEqual(performance[0]["funding"], "-0.05")
+
     def test_fill_history_is_persisted_deduplicated_and_decimal_text(self):
         fill = {
             "tradeId": "fill-1",

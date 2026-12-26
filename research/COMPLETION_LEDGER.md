@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-live-engine`
-**Head:** `64f78f5d65dbd1f0a12b1d5489e431ded035ffda`
-**PR:** #10
+**Branch:** `copilot/onyx-deployment-health`
+**Head:** `d73face`
+**PR:** #13
 **Updated:** 2026-12-26
 
 ## Completed
@@ -12,6 +12,7 @@
 - Live position monitor with account, PnL and protection verification.
 - START refuses persistence unless exchange reconciliation and engine heartbeat are fresh and READY.
 - Deployment migration and dashboard healthcheck entrypoints.
+- Persistent live performance snapshots for equity, PnL, fees, funding and drawdown.
 - Persistent START/STOP controls and restart disarming.
 - Live market, account, position and open-order reconciliation.
 - Partial-fill terminal-state reconciliation and protection quantity readback.
