@@ -2,7 +2,7 @@
 
 **Branch:** `copilot/onyx-performance-ledger`
 **Head:** in-progress
-**PR:** #14
+**PR:** #15
 **Updated:** 2026-12-26
 
 ## Completed
@@ -14,6 +14,7 @@
 - Deployment migration and dashboard healthcheck entrypoints.
 - Persistent live performance snapshots for equity, PnL, fees, funding and drawdown.
 - Verified protection resizing and replacement for partial-fill quantity changes.
+- Dashboard displays live performance, PnL, fees and funding from persisted snapshots.
 - Persistent START/STOP controls and restart disarming.
 - Live market, account, position and open-order reconciliation.
 - Partial-fill terminal-state reconciliation and protection quantity readback.
