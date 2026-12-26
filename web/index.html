@@ -36,7 +36,7 @@ footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;b
 <body>
 <header>
  <div><div class="brand">ONYX <b>QUANT-X</b></div><div class="sub">AUTONOMOUS QUANTITATIVE RESEARCH TERMINAL</div></div>
- <div><div class="status">● PAPER ENGINE · LIVE DATA</div><div class="sub">LIVE EXECUTION DISABLED</div></div>
+ <div><div class="status">● LOCAL PAPER ACCOUNT</div><div class="sub">LIVE EXECUTION DISABLED</div></div>
 </header>
 <main>
  <section class="grid">
@@ -44,6 +44,13 @@ footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;b
   <div class="panel"><div class="label">AVAILABLE CASH · USD</div><div class="value" id="cash">—</div></div>
   <div class="panel"><div class="label">REALISED P&L · USD</div><div class="value" id="realised">—</div></div>
   <div class="panel"><div class="label">UNREALISED P&L · USD</div><div class="value" id="unrealised">—</div></div>
+ </section>
+
+ <section class="grid">
+  <div class="panel"><div class="label">TRADING ENGINE</div><div class="value" id="engineHealth" style="font-size:17px">—</div></div>
+  <div class="panel"><div class="label">MARKET DATA</div><div class="value" id="marketHealth" style="font-size:17px">—</div></div>
+  <div class="panel"><div class="label">EXCHANGE STATUS</div><div class="value" id="exchangeHealth" style="font-size:17px">—</div></div>
+  <div class="panel"><div class="label">ACCOUNT MODE</div><div class="value green" style="font-size:17px">PAPER ONLY</div></div>
  </section>
 
  <section class="grid">
@@ -64,10 +71,19 @@ footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;b
    <div style="height:16px"></div>
    <div class="label">PEAK EQUITY</div><div class="value" id="peak">—</div>
    <div style="height:16px"></div>
+   <div class="label">WIN RATE · CLOSED TRADES</div><div class="value" id="winrate">—</div>
+   <div style="height:16px"></div>
+   <div class="label">PROFIT FACTOR</div><div class="value" id="profitfactor">—</div>
+   <div style="height:16px"></div>
    <div class="label">ACCOUNT MODE</div><div class="value green" style="font-size:17px">PAPER ONLY</div>
    <div style="height:16px"></div>
    <div class="label">LIVE ORDERS</div><div class="value green" style="font-size:17px">DISABLED</div>
   </div>
+ </section>
+
+ <section class="panel">
+  <h3>STRATEGY PERFORMANCE · REALISED P&L</h3>
+  <div class="scroll"><table><thead><tr><th>STRATEGY</th><th>TRADES</th><th>WIN RATE</th><th>PROFIT FACTOR</th><th>NET P&L</th></tr></thead><tbody id="strategies"></tbody></table></div>
  </section>
 
  <section class="panel">
@@ -102,6 +118,13 @@ function render(s){
  $("daily").textContent=num(a.daily_loss_pct)+"%";
  $("initial").textContent=money(a.initial_cash);
  $("peak").textContent=money(a.peak_equity);
+ const performance=a.performance||{};
+ $("winrate").textContent=num(performance.win_rate)+"%";
+ $("profitfactor").textContent=performance.profit_factor==null?"—":num(performance.profit_factor);
+ const health=s.health||{};
+ $("engineHealth").textContent=safe(health.engine||"not_observed").toUpperCase();
+ $("marketHealth").textContent=safe(health.market_data||"not_observed").toUpperCase();
+ $("exchangeHealth").textContent=safe(health.exchange||"not_observed").toUpperCase();
 
  const positions=a.open_positions||[];
  $("positions").innerHTML=positions.length?positions.map(p=>`<tr>
@@ -117,6 +140,15 @@ function render(s){
  <td class="${Number(t.net_pnl)>=0?'green':'red'}">${money(t.net_pnl)}</td>
  <td>${safe(t.strategy)}</td><td>${safe(t.reason)}</td></tr>`).join("")
  :'<tr><td colspan="8" class="empty">No closed trades recorded</td></tr>';
+
+ const byStrategy=performance.by_strategy||{};
+ const strategies=Object.entries(byStrategy);
+ $("strategies").innerHTML=strategies.length?strategies.map(([name,p])=>`<tr>
+ <td>${safe(name)}</td><td>${safe(p.trade_count)}</td>
+ <td>${num(p.win_rate)}%</td>
+ <td>${p.profit_factor==null?"—":num(p.profit_factor)}</td>
+ <td class="${Number(p.net_pnl)>=0?'green':'red'}">${money(p.net_pnl)}</td></tr>`).join("")
+ :'<tr><td colspan="5" class="empty">No closed strategy trades recorded</td></tr>';
 
  const events=s.events||[];
  $("events").innerHTML=events.length?events.slice(0,15).map(e=>

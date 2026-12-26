@@ -1,9 +1,8 @@
 """Automatic market scanner and paper-only execution engine."""
 import json
-import os
 import sqlite3
 import time
-from pathlib import Path
+import math
 
 import pandas as pd
 
@@ -24,9 +23,22 @@ def candle_frame(rows, timeframe):
     df = pd.DataFrame(rows, columns=COLUMNS)
     if df.empty:
         raise ValueError(f"No {timeframe} candles received")
+    if timeframe not in TIMEFRAMES:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+
+    for column in COLUMNS:
+        df[column] = pd.to_numeric(df[column], errors="coerce")
+    if df[COLUMNS].isna().any().any():
+        raise ValueError(f"Malformed {timeframe} candles")
+    if not df["timestamp"].apply(lambda value: math.isfinite(float(value))).all():
+        raise ValueError(f"Invalid {timeframe} candle timestamps")
+
+    df = df.sort_values("timestamp", kind="stable").drop_duplicates(
+        subset=["timestamp"], keep="last"
+    )
     now_ms = time.time() * 1000
     duration = TIMEFRAMES[timeframe]
-    df = df[df["timestamp"].astype(float) + duration <= now_ms]
+    df = df[df["timestamp"].astype(float).add(duration) <= now_ms]
     df = df.dropna(subset=["open", "high", "low", "close", "volume"])
     if len(df) < 80:
         raise ValueError(f"Insufficient completed {timeframe} candles: {len(df)}")

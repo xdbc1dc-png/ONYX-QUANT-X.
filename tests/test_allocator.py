@@ -67,6 +67,40 @@ class AllocatorTests(unittest.TestCase):
         self.assertFalse(result["allowed"])
         self.assertEqual(result["reason"], "daily loss limit reached")
 
+    def test_invalid_risk_inputs_fail_closed(self):
+        with self.assertRaises(ValueError):
+            size_position(
+                equity=100,
+                price=100,
+                stop_distance=1,
+                current_exposure=True,
+            )
+        with self.assertRaises(ValueError):
+            size_position(
+                equity=100,
+                price=100,
+                stop_distance=1,
+                available_cash=True,
+            )
+        with self.assertRaises(ValueError):
+            size_position(
+                equity=100,
+                price=100,
+                stop_distance=1,
+                limits=RiskLimits(fee_rate=float("nan")),
+            )
+
+    def test_peak_drawdown_limit_blocks_new_risk(self):
+        result = size_position(
+            equity=91.99,
+            price=100,
+            stop_distance=1,
+            peak_equity=100,
+            available_cash=91.99,
+        )
+        self.assertFalse(result["allowed"])
+        self.assertEqual(result["reason"], "drawdown kill switch active")
+
 
 if __name__ == "__main__":
     unittest.main()
