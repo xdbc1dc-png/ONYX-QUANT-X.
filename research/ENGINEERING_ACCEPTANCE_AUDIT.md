@@ -233,3 +233,55 @@ Statuses describe the requested BingX perpetual-futures system, not whether a si
 | BingX official docs/DNS attempt | Official docs/API hosts unresolved from this session; no demo credentials/environment |
 
 No live order, authenticated endpoint, testnet order, production database or VPS deployment was accessed. The current branch therefore **fails acceptance** for the requested autonomous BingX perpetual-futures platform. The blockers and corrections above are required before any production authorization.
+
+## Post-audit implementation and acceptance status
+
+**Implementation commit:** `6abbb754f220cd6040837066667c565c556162a2`
+**Branch:** `feat/onyx-autonomous-platform`
+**Production result:** **NOT GREEN — do not enable live trading or deploy.**
+
+The implementation adds an additive SQLite `engine_health` table and
+`PaperBroker.record_engine_health()`, `heartbeat_engine()` and
+`engine_health()` methods in `onyx_quantx/paper.py`. `PaperTradingEngine`
+records scan outcomes and refreshes its heartbeat while scanning;
+`dashboard.py` now returns the persisted status instead of placeholder health
+strings. `web/index.html` displays the engine and public-market-data states
+without implying authenticated exchange connectivity. `README.md` documents
+the new telemetry. Tests cover health classification, persistence, stale
+heartbeats, additive table creation for an existing database, and dashboard
+state output.
+
+| Requested requirement | Status | Current evidence and files | Remaining acceptance blocker |
+|---|---|---|---|
+| Repository audit and pipeline trace | PARTIAL | Repository inventory, pipeline trace, findings and original acceptance matrix above; source, tests, configuration, deployment units and dashboard reviewed | Audit identifies gaps; it does not mean every gap is implemented |
+| Authenticated BingX USDT perpetual trading | BLOCKED | `onyx_quantx/exchanges.py` remains public-data-only; `config.py` rejects non-paper mode; `SECURITY.md` prohibits credentials | Official docs could not be resolved from this session; no demo account or credentials; no private endpoint, order gateway or verified authenticated execution |
+| Financial/margin/liquidation calculations | NOT IMPLEMENTED | `risk.py`, `paper.py` and `backtest.py` remain spot-style models | No verified BingX contract/margin tiers, leverage, maintenance-margin, funding, liquidation or precision model |
+| Autonomous scanner | PARTIAL | `exchanges.py` discovers active linear USDT swaps, filters public tickers and refreshes metadata; `engine.py` validates closed 1m/5m/15m/1h candles | No verified authenticated market metrics, funding/open-interest or comprehensive activity ranking; no external market-data acceptance |
+| Strategy mathematics and validation | PARTIAL | `indicators.py`, `strategies.py`, `backtest.py`; chronological walk-forward utilities and tests exist | Heuristics have no independent out-of-sample profitability evidence; futures costs/funding/margin and full strategy coverage remain absent |
+| Dynamic capital allocation | PARTIAL | `risk.py` and `paper.py` size paper entries from current equity/cash and compound closed P&L | No futures available/reserved margin, pending-order reservations, multi-symbol coordinated allocator or actual account equity |
+| Central risk engine | PARTIAL | `PaperBroker.open_position()` applies paper equity, cash, notional, gross-exposure, daily-loss and drawdown gates | No futures leverage, correlation, max-open-position, exchange-connection or verified exchange-side protection controls |
+| Persistent order lifecycle and reconciliation | NOT IMPLEMENTED | No live order/fill tables or exchange order methods exist | No CREATED-to-UNKNOWN lifecycle, duplicate idempotency, partial fills, cancellation, timeout reconciliation or restart recovery against BingX |
+| Independent server operation and health | PARTIAL | `engine.py`, `paper.py`, systemd examples; persistent desired state remains; commit above adds heartbeat and scan health | No installed/verified host, watchdog, exchange reconciliation or live-position safe-stop policy |
+| Dashboard requirements | PARTIAL | `dashboard.py` and `web/index.html`: two controls, paper account and persisted engine/public-data health | No authenticated account, live orders, margin, funding, full position/order display or exchange errors |
+| Security and credential handling | PARTIAL | `config.py`, `dashboard.py`, `SECURITY.md`; no exchange credentials exist and live mode is rejected | No secure credential manager or authenticated private integration; GitHub secret-alert endpoint showed zero open repository alerts but is not a scan of this uncommitted diff |
+| Complete testing and demo verification | PARTIAL | 63 local unit tests; `compileall`, `pip check`, and wheel build succeeded; mocked exchange tests are not live verification | No BingX demo tests, authenticated integration, futures accounting, order lifecycle, live reconciliation, end-to-end server acceptance or profitability evidence |
+| Staging, production and deployment | PASS (scope held) | Change was pushed only to `feat/onyx-autonomous-platform`; no merge or deployment was performed | No release/production approval; branch is not production-ready |
+| Production green-light | FAIL | This report and the code explicitly retain paper-only mode | Mandatory authenticated-demo evidence and the unimplemented futures/execution/risk/reconciliation stack remain absent |
+
+### Verification for the implementation commit
+
+| Check | Result |
+|---|---|
+| `/tmp/onyx-quantx-env/bin/python -m unittest discover -s tests -v` from repository root | **63 tests passed** |
+| `python -m compileall -q onyx_quantx tests` | Passed |
+| `python -m pip check` | `No broken requirements found.` |
+| `python -m pip wheel . --no-deps` | Wheel built successfully |
+| `git diff --check` | Passed |
+| GitHub CI for implementation SHA `6abbb754f220cd6040837066667c565c556162a2` | **`action_required`, completed with no jobs**; not a CI pass |
+| Official BingX documentation fetch | Blocked by DNS resolution failure |
+| BingX demo/authenticated order verification | Not run; no demo environment or credentials available |
+| Real-money order / production deployment | Not run |
+
+Passing local tests and a successful package build do not establish exchange
+connectivity, production safety or strategy profitability. Do not report
+GREEN until every blocker above has independent supporting evidence.
