@@ -1,54 +1,168 @@
+import hmac
+import ipaddress
 import json
+import os
+import sqlite3
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 from onyx_quantx.config import CFG
+from onyx_quantx.exchange_state import ExchangeStateStore
 from onyx_quantx.paper import PaperBroker
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-DB = Path(CFG.db_path)
-if not DB.is_absolute():
-    DB = ROOT / DB
+if not WEB.exists():
+    WEB = Path(sys.prefix) / "web"
+DB = Path(CFG.db_path).resolve()
 
-broker = PaperBroker(db_path=str(DB), starting_cash=CFG.starting_cash_usd)
+broker = None
+live_state = None
+
+
+def _loopback(host):
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_binding(host, token):
+    if not _loopback(host) and (not token or len(token) < 32):
+        raise RuntimeError(
+            "Remote dashboard binding requires DASHBOARD_TOKEN "
+            "with at least 32 characters"
+        )
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print("[dashboard]", fmt % args)
 
-    def send_data(self, data, content_type):
+    def send_data(self, data, content_type, status=200):
         body = data if isinstance(data, bytes) else data.encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 
+    def _authorized(self):
+        if _loopback(self.server.server_address[0]):
+            return True
+        token = getattr(self.server, "dashboard_token", None)
+        supplied = self.headers.get("Authorization", "")
+        expected = f"Bearer {token}" if token else ""
+        return bool(expected) and hmac.compare_digest(supplied, expected)
+
+    def _same_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        parsed = urlparse(origin)
+        host = self.headers.get("Host", "")
+        return parsed.scheme in {"http", "https"} and hmac.compare_digest(
+            parsed.netloc.lower(), host.lower()
+        )
+
     def do_GET(self):
+        if not self._authorized():
+            self.send_error(401, "Bearer authentication required")
+            return
+
         path = urlparse(self.path).path
 
         if path == "/api/state":
             try:
-                state = {
-                    "account": broker.snapshot(),
-                    "trades": broker.history(50),
-                    "events": broker.recent_events(50),
-                    "mode": "PAPER",
-                    "live_trading_enabled": False,
-                }
+                if CFG.mode == "LIVE":
+                    live = live_state.live_snapshot()
+                    account = live["account"]
+                    if account is None:
+                        account_view = None
+                    else:
+                        account_view = {
+                            "equity": account["equity"],
+                            "available_cash": account["available_margin"],
+                            "cash": account["available_margin"],
+                            "gross_exposure": sum(
+                                abs(float(position["quantity"])
+                                    * float(position["mark_price"] or position["entry_price"]))
+                                for position in live["positions"]
+                            ),
+                            "available_margin": account["available_margin"],
+                            "reserved_margin": sum(
+                                float(position["initial_margin"])
+                                for position in live["positions"]
+                            ),
+                            "realised_pnl": account["realized_pnl"],
+                            "unrealised_pnl": account["unrealized_pnl"],
+                            "open_positions": [
+                                {
+                                    "symbol": position["symbol"],
+                                    "side": (
+                                        "long"
+                                        if position["position_side"] == "LONG"
+                                        else "short"
+                                    ),
+                                    "quantity": position["quantity"],
+                                    "entry_price": position["entry_price"],
+                                    "mark_price": position["mark_price"],
+                                    "unrealised_pnl": position["unrealized_pnl"],
+                                    "leverage": position["leverage"],
+                                }
+                                for position in live["positions"]
+                            ],
+                            "position_count": len(live["positions"]),
+                        }
+                    state = {
+                        "account": account_view,
+                        "trades": live["executions"],
+                        "executions": live["executions"],
+                        "open_orders": live["open_orders"],
+                        "income": live["income"],
+                        "positions": live["positions"],
+                        "protections": live["protections"],
+                        "events": live["audit_events"],
+                        "operating_state": live_state.operating_state(),
+                        "health": live_state.engine_health(),
+                        "mode": "LIVE",
+                        "live_trading_enabled": bool(CFG.live_trading_enabled),
+                    }
+                else:
+                    state = {
+                        "account": broker.snapshot(),
+                        "trades": broker.history(50),
+                        "events": broker.recent_events(50),
+                        "open_orders": [],
+                        "positions": [],
+                        "operating_state": broker.operating_state(),
+                        "health": {
+                            **broker.engine_health(),
+                            "exchange": "public_market_data_only",
+                        },
+                        "mode": "PAPER",
+                        "live_trading_enabled": False,
+                    }
                 self.send_data(
                     json.dumps(state, default=str),
                     "application/json; charset=utf-8",
                 )
-            except Exception as exc:
-                body = json.dumps({"error": str(exc)}).encode()
+            except (sqlite3.Error, ValueError, TypeError):
+                body = json.dumps({"error": "dashboard state unavailable"}).encode()
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 self.wfile.write(body)
             return
@@ -63,9 +177,67 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         self.send_error(404)
 
+    def do_POST(self):
+        if not self._authorized():
+            self.send_error(401, "Bearer authentication required")
+            return
+        if not self._same_origin():
+            self.send_error(403, "Same-origin request required")
+            return
+        if urlparse(self.path).path != "/api/control":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 128:
+                raise ValueError("invalid request size")
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("application/json required")
+            payload = json.loads(self.rfile.read(length))
+            action = payload.get("action") if isinstance(payload, dict) else None
+            desired_state = {
+                "start": "RUNNING",
+                "stop": "STOPPED",
+            }.get(action)
+            if desired_state is None:
+                raise ValueError("action must be start or stop")
+            if CFG.mode == "LIVE":
+                state = live_state.request_operating_state(desired_state)
+            else:
+                state = broker.request_operating_state(desired_state)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            body = json.dumps({"error": "invalid control request"})
+            self.send_data(body, "application/json; charset=utf-8", status=400)
+            return
+        except sqlite3.Error:
+            body = json.dumps({"error": "operating state unavailable"})
+            self.send_data(body, "application/json; charset=utf-8", status=500)
+            return
+
+        self.send_data(
+            json.dumps({"operating_state": state}),
+            "application/json; charset=utf-8",
+            status=202,
+        )
+
+
+def create_server(host=None, port=8765, token=None):
+    global broker, live_state
+    host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    token = os.getenv("DASHBOARD_TOKEN") if token is None else token
+    validate_binding(host, token)
+    if CFG.mode == "LIVE":
+        if live_state is None:
+            live_state = ExchangeStateStore(str(DB))
+    elif broker is None:
+        broker = PaperBroker(db_path=str(DB), starting_cash=CFG.starting_cash_usd)
+    server = ThreadingHTTPServer((host, port), DashboardHandler)
+    server.dashboard_token = token
+    return server
+
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 8765), DashboardHandler)
-    print("ONYX dashboard listening on 127.0.0.1:8765")
+    server = create_server()
+    print(f"ONYX dashboard listening on {server.server_address[0]}:{server.server_address[1]}")
     print("Database:", DB)
     server.serve_forever()

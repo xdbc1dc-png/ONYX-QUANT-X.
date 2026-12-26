@@ -1,0 +1,25 @@
+[Unit]
+Description=ONYX QUANT-X production BingX trading engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=onyx
+Group=onyx
+WorkingDirectory=/opt/onyx-quantx
+EnvironmentFile=-/etc/onyx-quantx/engine.env
+Environment=ONYX_DB_PATH=/var/lib/onyx-quantx/onyx.db
+ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx --service
+Restart=always
+RestartSec=5
+UMask=0077
+StateDirectory=onyx-quantx
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/onyx-quantx
+
+[Install]
+WantedBy=multi-user.target

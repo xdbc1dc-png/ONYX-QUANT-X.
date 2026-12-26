@@ -23,11 +23,17 @@ backups/
 # Python environments and generated files
 .venv/
 venv/
+build/
+dist/
+*.egg-info/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+build/
+dist/
+*.egg-info/
 
 # Logs and runtime files
 *.log

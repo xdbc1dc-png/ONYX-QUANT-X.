@@ -1,8 +1,17 @@
-import unittest, math
+import unittest
+
 import pandas as pd
-from onyx_quantx.indicators import rsi, enrich
-from onyx_quantx.strategies import orderbook_imbalance,ensemble,Signal,arbitrage_diagnostic,multi_timeframe
-from onyx_quantx.risk import size_position,RiskLimits
+
+from onyx_quantx.indicators import enrich, rsi
+from onyx_quantx.risk import size_position
+from onyx_quantx.strategies import (
+    Signal,
+    arbitrage_diagnostic,
+    ensemble,
+    multi_timeframe,
+    orderbook_imbalance,
+)
+
 
 def frame(vals):
     return pd.DataFrame({"open":vals,"high":[v*1.01 for v in vals],"low":[v*.99 for v in vals],
@@ -29,6 +38,15 @@ class CoreTests(unittest.TestCase):
     def test_ensemble_conflict(self):
         s=ensemble({"a":Signal("a","buy",.9,"",1),"b":Signal("b","sell",.9,"",1)})
         self.assertEqual(s.side,"flat")
+    def test_correlated_trend_signals_are_one_vote(self):
+        s=ensemble({
+            "momentum":Signal("momentum","buy",.9,"",1),
+            "breakout":Signal("breakout","buy",.9,"",1),
+            "volatility":Signal("volatility_expansion","buy",.9,"",1),
+        })
+        self.assertEqual(s.side,"flat")
+    def test_signal_rejects_non_finite_score(self):
+        with self.assertRaises(ValueError): Signal("test","buy",float("nan"),"",1)
     def test_risk_caps_and_kill_switch(self):
         x=size_position(100,50000,1000)
         self.assertTrue(x["allowed"]); self.assertLessEqual(x["notional"],10)
