@@ -555,20 +555,34 @@ class LiveTradingEngine:
             types = {item["protection_type"] for item in valid_protections}
             if types != {"STOP_LOSS", "TAKE_PROFIT"}:
                 symbol = str(position.get("symbol", "unknown"))
-                self.state.set_emergency_halt(
-                    True,
-                    f"Missing or unverified protection for {symbol}",
-                )
-                self.state.record_engine_health(
-                    "HALTED",
-                    exchange=getattr(self,"environment","PRODUCTION"),
-                    market_data="UNAVAILABLE",
-                    reconciled=True,
-                    error_type="UNVERIFIED_PROTECTION",
-                )
-                raise RuntimeError(
-                    f"Protection reconciliation failed for {symbol}"
-                )
+                try:
+                    adjusted = self._adjust_protection_for_position(
+                        position, order_data,
+                    )
+                except Exception as exc:
+                    self.state.set_emergency_halt(
+                        True,
+                        f"Protection adjustment failed for {symbol}",
+                    )
+                    self.state.record_engine_health(
+                        "HALTED",
+                        exchange=getattr(self, "environment", "PRODUCTION"),
+                        market_data="UNAVAILABLE",
+                        reconciled=True,
+                        error_type=type(exc).__name__,
+                    )
+                    raise RuntimeError(
+                        f"Protection reconciliation failed for {symbol}"
+                    ) from exc
+                if not adjusted:
+                    self.state.set_emergency_halt(
+                        True,
+                        f"Missing or unverified protection for {symbol}",
+                    )
+                    raise RuntimeError(
+                        f"Protection reconciliation failed for {symbol}"
+                    )
+                valid_protections = adjusted
             for item in valid_protections:
                 self.state.save_protection_order(
                     item["exchange_order_id"],
@@ -659,6 +673,112 @@ class LiveTradingEngine:
             "active_contracts": len(active_symbols),
             "position_mode": mode_payload.get("data"),
         }
+
+    def _adjust_protection_for_position(self, position, order_data):
+        quantity = Decimal(str(position["positionAmt"]))
+        if not quantity.is_finite() or quantity == 0:
+            return []
+        absolute_quantity = abs(quantity)
+        symbol = str(position["symbol"])
+        position_side = str(position["positionSide"]).upper()
+        if position_side == "BOTH":
+            position_side = "LONG" if quantity > 0 else "SHORT"
+        if position_side not in {"LONG", "SHORT"}:
+            return False
+
+        exact = self._verified_protection_orders(position, order_data)
+        exact_types = {item["protection_type"] for item in exact}
+        protection_types = {
+            "STOP_MARKET": "STOP_LOSS",
+            "STOP": "STOP_LOSS",
+            "TAKE_PROFIT_MARKET": "TAKE_PROFIT",
+            "TAKE_PROFIT": "TAKE_PROFIT",
+        }
+        for order in order_data:
+            if not isinstance(order, dict) or order.get("symbol") != symbol:
+                continue
+            order_type = protection_types.get(str(order.get("type", "")).upper())
+            if order_type is None:
+                continue
+            try:
+                order_quantity = Decimal(str(order["origQty"]))
+            except (KeyError, TypeError, ValueError, ArithmeticError):
+                order_quantity = Decimal(-1)
+            if order_quantity != absolute_quantity:
+                order_id = order.get("orderID", order.get("orderId"))
+                if order_id in (None, ""):
+                    return False
+                result = self.gateway.cancel_order(order_id, symbol)
+                if result.get("state") not in {"CANCELLED", "CANCELED"}:
+                    return False
+
+        entry = Decimal(str(position["avgPrice"]))
+        intent = self.state.latest_order_intent(symbol, position_side)
+        if intent:
+            stop_price = Decimal(str(intent["stop_price"]))
+            take_profit = Decimal(str(intent["take_profit_price"]))
+        else:
+            stop_price = (
+                entry * Decimal("0.98")
+                if position_side == "LONG"
+                else entry * Decimal("1.02")
+            )
+            take_profit = (
+                entry * Decimal("1.04")
+                if position_side == "LONG"
+                else entry * Decimal("0.96")
+            )
+        close_side = "SELL" if position_side == "LONG" else "BUY"
+        new_items = []
+        requested = []
+        if "STOP_LOSS" not in exact_types:
+            requested.append(("STOP_LOSS", "STOP_MARKET", stop_price))
+        if "TAKE_PROFIT" not in exact_types:
+            requested.append(("TAKE_PROFIT", "TAKE_PROFIT_MARKET", take_profit))
+
+        for protection_type, order_type, trigger in requested:
+            client_order_id = f"onyx-protection-{uuid.uuid4().hex}"
+            result = self.gateway.submit_order(
+                symbol,
+                order_type,
+                close_side,
+                absolute_quantity,
+                stop_price=trigger,
+                position_side=position_side,
+                reduce_only=True,
+                client_order_id=client_order_id,
+            )
+            order_id = result.get("orderId")
+            if result.get("state") != "ACKNOWLEDGED" or order_id in (None, ""):
+                return False
+            status = self.gateway.fetch_order(order_id, symbol)
+            if status.get("state") != "ACKNOWLEDGED":
+                return False
+            item = {
+                "exchange_order_id": str(order_id),
+                "protection_type": protection_type,
+                "symbol": symbol,
+                "side": close_side,
+                "quantity": absolute_quantity,
+                "trigger_price": trigger,
+                "status": "ACKNOWLEDGED",
+                "client_order_id": client_order_id,
+                "raw_response": status,
+            }
+            self.state.save_protection_order(
+                item["exchange_order_id"],
+                item["protection_type"],
+                item["symbol"],
+                item["side"],
+                item["quantity"],
+                item["trigger_price"],
+                status=item["status"],
+                client_order_id=item["client_order_id"],
+                verified=True,
+                raw_response=item["raw_response"],
+            )
+            new_items.append(item)
+        return exact + new_items
 
     def monitor_positions(self):
         snapshot = self.state.live_snapshot()

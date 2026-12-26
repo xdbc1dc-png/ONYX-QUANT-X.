@@ -377,6 +377,63 @@ class LiveProtectionReconciliationTests(unittest.TestCase):
         )
 
 
+class ProtectionAdjustmentTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = ExchangeStateStore(Path(temp.name) / "live.db")
+        self.engine = object.__new__(LiveTradingEngine)
+        self.engine.state = self.state
+        self.engine.gateway = Mock()
+        self.position = {
+            "symbol": "BTC-USDT",
+            "positionSide": "LONG",
+            "positionAmt": "0.005",
+            "avgPrice": "100",
+        }
+        self.state.latest_order_intent = Mock(return_value={
+            "stop_price": "95",
+            "take_profit_price": "110",
+        })
+
+    def test_partial_fill_quantity_resizes_both_missing_protections(self):
+        mismatched = {
+            "symbol": "BTC-USDT",
+            "positionSide": "LONG",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+            "orderId": "old-stop",
+            "origQty": "0.01",
+        }
+        self.engine.gateway.cancel_order.return_value = {"state": "CANCELLED"}
+        self.engine.gateway.submit_order.side_effect = [
+            {"state": "ACKNOWLEDGED", "orderId": "new-stop", "clientOrderId": "c1"},
+            {"state": "ACKNOWLEDGED", "orderId": "new-tp", "clientOrderId": "c2"},
+        ]
+        self.engine.gateway.fetch_order.return_value = {"state": "ACKNOWLEDGED"}
+
+        adjusted = self.engine._adjust_protection_for_position(
+            self.position, [mismatched],
+        )
+        self.assertEqual(len(adjusted), 2)
+        self.engine.gateway.cancel_order.assert_called_once_with(
+            "old-stop", "BTC-USDT",
+        )
+        self.assertEqual(self.engine.gateway.submit_order.call_count, 2)
+
+    def test_missing_protection_readback_halts_adjustment(self):
+        self.engine.gateway.submit_order.return_value = {
+            "state": "ACKNOWLEDGED",
+            "orderId": "new-stop",
+            "clientOrderId": "c1",
+        }
+        self.engine.gateway.fetch_order.return_value = {"state": "UNKNOWN"}
+        adjusted = self.engine._adjust_protection_for_position(
+            self.position, [],
+        )
+        self.assertFalse(adjusted)
+
+
 class LiveEntryFinalizationTests(unittest.TestCase):
     def setUp(self):
         self.engine = object.__new__(LiveTradingEngine)

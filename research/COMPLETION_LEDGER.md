@@ -1,7 +1,7 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-performance`
-**Head:** `294073c`
+**Branch:** `copilot/onyx-performance-ledger`
+**Head:** in-progress
 **PR:** #14
 **Updated:** 2026-12-26
 
@@ -13,6 +13,7 @@
 - START refuses persistence unless exchange reconciliation and engine heartbeat are fresh and READY.
 - Deployment migration and dashboard healthcheck entrypoints.
 - Persistent live performance snapshots for equity, PnL, fees, funding and drawdown.
+- Verified protection resizing and replacement for partial-fill quantity changes.
 - Persistent START/STOP controls and restart disarming.
 - Live market, account, position and open-order reconciliation.
 - Partial-fill terminal-state reconciliation and protection quantity readback.
@@ -24,7 +25,6 @@
 
 ## Remaining implementation
 
-- Continuous protection adjustment after partial fills.
 - LIVE_ENTRY_VERIFIED external approval remains blocked.
 - Real BingX demo and production lifecycle evidence.
 - Hosted CI approval and green required checks.
@@ -32,7 +32,7 @@
 
 ## Latest local validation
 
-- 155 tests passed.
+- 157 tests passed.
 - Ruff passed.
 - mypy passed.
 - Bandit passed.
@@ -48,6 +48,6 @@
 
 ## Exact next task
 
-Implement partial-fill protection adjustment and verify the remaining STOP,
-restart, fee/funding and dashboard acceptance paths. Complete owner-independent
-tasks first; real exchange verification remains externally blocked.
+Complete the remaining owner-independent dashboard and deployment acceptance
+paths, then preserve real BingX verification as the sole external engineering
+blocker.
