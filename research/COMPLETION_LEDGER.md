@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-performance-ledger`
-**Head:** in-progress
-**PR:** #15
+**Branch:** `copilot/onyx-dashboard-live`
+**Head:** `e94ad03`
+**PR:** #16
 **Updated:** 2026-12-26
 
 ## Completed
