@@ -153,5 +153,116 @@ class EngineHealthTests(unittest.TestCase):
         engine.state.set_operating_status.assert_not_called()
 
 
+class LiveStopTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = object.__new__(LiveTradingEngine)
+        self.engine.client = Mock()
+        self.engine.state = Mock()
+        self.entry = {
+            "type": "LIMIT", "positionSide": "LONG", "side": "BUY",
+            "symbol": "BTC-USDT", "orderId": "entry",
+        }
+        self.protection = {
+            "type": "STOP_MARKET", "symbol": "BTC-USDT", "orderId": "stop",
+            "positionSide": "LONG", "side": "SELL",
+        }
+        self.position = {"positionId": "position", "positionAmt": "0.01"}
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_protection_is_retained_and_unresolved_orders_halt(self):
+        client = self.engine.client
+        client.open_orders.side_effect = [
+            {"data": [self.entry, self.protection]},
+            {"data": [self.protection]},
+            {"data": [self.protection]},
+        ]
+        client.positions.side_effect = [
+            {"data": [self.position]}, {"data": []},
+        ]
+        self.engine._shutdown_positions()
+        client.cancel_all_orders.assert_not_called()
+        client.cancel_order.assert_called_once_with("BTC-USDT", order_id="entry")
+        client.close_position.assert_called_once_with("position")
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_unconfirmed_entry_cancellation_does_not_close_position(self):
+        self.engine.client.open_orders.return_value = {"data": [self.entry]}
+        self.engine._shutdown_positions()
+        self.engine.client.close_position.assert_not_called()
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_unknown_order_is_not_cancelled_or_flattened(self):
+        self.engine.client.open_orders.return_value = {
+            "data": [{**self.entry, "positionSide": "BOTH"}],
+        }
+        self.engine._shutdown_positions()
+        self.engine.client.cancel_order.assert_not_called()
+        self.engine.client.close_position.assert_not_called()
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_conditional_entry_is_not_mistaken_for_protection(self):
+        self.engine.client.open_orders.return_value = {
+            "data": [{**self.protection, "side": "BUY"}],
+        }
+        self.engine._shutdown_positions()
+        self.engine.client.cancel_order.assert_not_called()
+        self.engine.client.close_position.assert_not_called()
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "PRESERVE"})
+    def test_preserve_cancels_entries_and_reconciles(self):
+        self.engine.client.open_orders.side_effect = [
+            {"data": [self.entry, self.protection]},
+            {"data": [self.protection]},
+        ]
+        self.engine.reconcile = Mock()
+        self.engine._shutdown_positions()
+        self.engine.client.cancel_order.assert_called_once_with(
+            "BTC-USDT", order_id="entry",
+        )
+        self.engine.client.close_position.assert_not_called()
+        self.engine.reconcile.assert_called_once()
+        self.engine.state.set_emergency_halt.assert_not_called()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_missing_position_data_does_not_clear_stored_positions(self):
+        self.engine.client.open_orders.return_value = {"data": []}
+        self.engine.client.positions.return_value = {"data": None}
+        self.engine._shutdown_positions()
+        self.engine.state.reconcile_positions.assert_not_called()
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_missing_positions_after_close_does_not_clear_stored_positions(self):
+        self.engine.client.open_orders.return_value = {"data": []}
+        self.engine.client.positions.side_effect = [
+            {"data": [self.position]}, {"data": None},
+        ]
+        self.engine._shutdown_positions()
+        self.engine.client.close_position.assert_called_once_with("position")
+        self.engine.state.reconcile_positions.assert_not_called()
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_still_open_position_cannot_report_success(self):
+        self.engine.client.open_orders.return_value = {"data": []}
+        self.engine.client.positions.return_value = {"data": [self.position]}
+        self.engine._shutdown_positions()
+        self.engine.client.close_position.assert_called_once_with("position")
+        self.engine.state.set_emergency_halt.assert_called_once()
+
+    @patch.dict("os.environ", {"LIVE_STOP_POSITION_POLICY": "FLATTEN"})
+    def test_confirmed_flat_account_without_orders_succeeds(self):
+        self.engine.client.open_orders.return_value = {"data": []}
+        self.engine.client.positions.return_value = {"data": []}
+        self.engine._shutdown_positions()
+        self.engine.state.reconcile_positions.assert_called_once_with([])
+        self.engine.state.reconcile_open_orders.assert_called_once_with([])
+        self.engine.state.set_emergency_halt.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

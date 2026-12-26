@@ -14,7 +14,6 @@ from .bingx_client import (
     BingXAPIError,
     BingXClient,
     BingXError,
-    BingXOutcomeUnknown,
 )
 from .bingx_stream import BingXStream
 from .config import CFG
@@ -1181,38 +1180,77 @@ class LiveTradingEngine:
     def _shutdown_positions(self):
         policy = os.getenv("LIVE_STOP_POSITION_POLICY", "FLATTEN").upper()
         if policy not in {"FLATTEN", "PRESERVE"}:
-            policy = "FLATTEN"
-        cancellation_failed = False
-        try:
-            if policy == "FLATTEN":
-                self.client.cancel_all_orders()
-            else:
-                open_orders = self.client.open_orders(currency="USDT").get("data") or []
-                entry_orders = [
-                    order for order in open_orders
-                    if str(order.get("type", "")).upper()
-                    not in {"STOP_MARKET", "STOP", "TAKE_PROFIT_MARKET", "TAKE_PROFIT"}
-                ]
-                for order in entry_orders:
-                    order_id = order.get("orderID", order.get("orderId"))
-                    if order_id not in (None, ""):
-                        self.client.cancel_order(
-                            str(order.get("symbol")),
-                            order_id=str(order_id),
+            self.state.set_emergency_halt(True, "Invalid STOP position policy")
+            return
+
+        protection_types = {
+            "STOP_MARKET", "STOP", "TAKE_PROFIT_MARKET", "TAKE_PROFIT",
+        }
+
+        def read_orders():
+            orders = self.client.open_orders(currency="USDT").get("data")
+            if not isinstance(orders, list) or not all(
+                isinstance(order, dict) for order in orders
+            ):
+                raise ValueError("STOP open orders unavailable")
+            return orders
+
+        def entry_orders(orders):
+            entries = []
+            for order in orders:
+                order_type = str(order.get("type", "")).upper()
+                position_side = str(order.get("positionSide", "")).upper()
+                side = str(order.get("side", "")).upper()
+                symbol = order.get("symbol")
+                order_id = order.get("orderID", order.get("orderId"))
+                if not isinstance(symbol, str) or not symbol or order_id in (None, ""):
+                    raise ValueError("STOP order identity unavailable")
+                if order_type in protection_types:
+                    hedge_close = (position_side, side) in {
+                        ("LONG", "SELL"), ("SHORT", "BUY"),
+                    }
+                    one_way_close = (
+                        position_side == "BOTH" and side in {"BUY", "SELL"}
+                        and (
+                            order.get("reduceOnly") in (True, "true", "TRUE")
+                            or order.get("closePosition") in (True, "true", "TRUE")
                         )
-        except (BingXAPIError, BingXOutcomeUnknown) as exc:
-            cancellation_failed = True
+                    )
+                    if not hedge_close and not one_way_close:
+                        raise ValueError("STOP cannot classify a conditional order safely")
+                    continue
+                reduce_only = order.get("reduceOnly")
+                if (
+                    order_type not in {"LIMIT", "MARKET"}
+                    or (position_side, side) not in {
+                        ("LONG", "BUY"), ("SHORT", "SELL"),
+                    }
+                    or reduce_only not in (None, False, "false", "FALSE")
+                    or order.get("closePosition") not in (
+                        None, False, "false", "FALSE",
+                    )
+                ):
+                    raise ValueError("STOP cannot classify an open order safely")
+                entries.append((symbol, str(order_id)))
+            return entries
+
+        try:
+            for symbol, order_id in entry_orders(read_orders()):
+                self.client.cancel_order(symbol, order_id=order_id)
+            remaining_orders = read_orders()
+            if entry_orders(remaining_orders):
+                raise RuntimeError("STOP entry cancellation not confirmed")
+        except Exception as exc:
+            self.state.set_emergency_halt(
+                True,
+                f"STOP entry cancellation unconfirmed: {type(exc).__name__}",
+            )
             print(json.dumps({
                 "mode": "LIVE",
                 "event": "STOP_CANCEL_ERROR",
                 "error_type": type(exc).__name__,
             }), file=sys.stderr, flush=True)
-
-        if cancellation_failed:
-            self.state.set_emergency_halt(
-                True,
-                "STOP cancellation outcome could not be confirmed",
-            )
+            return
 
         if policy == "PRESERVE":
             try:
@@ -1225,17 +1263,32 @@ class LiveTradingEngine:
             return
         try:
             positions = self.client.positions(currency="USDT").get("data")
-            if isinstance(positions, list):
-                for position in positions:
+            if not isinstance(positions, list):
+                raise ValueError("STOP positions unavailable")
+            position_ids = []
+            for position in positions:
+                quantity = Decimal(str(position["positionAmt"]))
+                if not quantity.is_finite():
+                    raise ValueError("STOP position quantity unavailable")
+                if quantity:
                     position_id = position.get("positionId")
-                    if position_id not in (None, ""):
-                        self.client.close_position(str(position_id))
-            self.state.reconcile_positions(
-                self.client.positions(currency="USDT").get("data") or []
-            )
-            self.state.reconcile_open_orders(
-                self.client.open_orders(currency="USDT").get("data") or []
-            )
+                    if position_id in (None, ""):
+                        raise ValueError("STOP position identity unavailable")
+                    position_ids.append(str(position_id))
+            for position_id in position_ids:
+                self.client.close_position(position_id)
+            positions = self.client.positions(currency="USDT").get("data")
+            if not isinstance(positions, list):
+                raise ValueError("STOP positions unavailable after close")
+            self.state.reconcile_positions(positions)
+            for position in positions:
+                quantity = Decimal(str(position["positionAmt"]))
+                if not quantity.is_finite() or quantity:
+                    raise RuntimeError("STOP position close not confirmed")
+            remaining_orders = read_orders()
+            self.state.reconcile_open_orders(remaining_orders)
+            if remaining_orders:
+                raise RuntimeError("STOP outstanding orders require operator review")
         except Exception as exc:
             self.state.set_emergency_halt(
                 True,

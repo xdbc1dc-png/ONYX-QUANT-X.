@@ -107,6 +107,11 @@ RUNNING transitions to STOPPING and applies the configured STOP policy; verify
 the exchange state before starting again. If authentication or reconciliation
 fails, the policy cannot be confirmed: inspect and manage any existing orders
 and positions directly on BingX. Keep the dashboard on loopback; use
+
+STOP retains protective orders while closing positions. It halts rather than
+guessing when an order cannot be classified, cancellation is unconfirmed,
+positions remain open, or protection orders remain after flattening. Inspect
+and manage the resulting positions and orders directly on BingX. Keep the dashboard on loopback; use
 an SSH tunnel or an authenticated HTTPS reverse proxy. The code has not been
 verified against an authenticated BingX account and is not certified for live
 trading. Do not activate production until the remaining execution and
