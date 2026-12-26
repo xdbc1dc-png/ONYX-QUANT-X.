@@ -1,5 +1,5 @@
 [Unit]
-Description=ONYX QUANT-X production BingX trading engine
+Description=ONYX QUANT-X paper trading engine
 After=network-online.target
 Wants=network-online.target
 
@@ -7,16 +7,12 @@ Wants=network-online.target
 Type=simple
 User=onyx
 Group=onyx
-WorkingDirectory=/opt/onyx-quantx
-EnvironmentFile=-/etc/onyx-quantx/engine.env
+WorkingDirectory=/opt/onyx-quantx/current
 EnvironmentFile=-/etc/onyx-quantx/credentials.env
-Environment=ONYX_DB_PATH=/var/lib/onyx-quantx/onyx.db
-ExecStartPre=/opt/onyx-quantx/deploy/migrate.sh
-ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx --service
+ExecStart=/usr/bin/env TRADING_MODE=PAPER LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=false BINGX_DEMO_MODE=false ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx --service
 Restart=always
 RestartSec=5
-UMask=0077
-StateDirectory=onyx-quantx
+UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

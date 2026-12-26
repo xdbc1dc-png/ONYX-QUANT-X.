@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-DB_PATH="${ONYX_DB_PATH:-/var/lib/onyx-quantx/onyx.db}"
+umask 077
+DB_PATH="${ONYX_DB_PATH:-/var/lib/onyx-quantx/active/onyx.db}"
 BACKUP_DIR="${1:-/var/backups/onyx-quantx}"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-
 install -d -m 700 "$BACKUP_DIR"
-sqlite3 "$DB_PATH" ".backup '$BACKUP_DIR/onyx-$STAMP.db'"
-sqlite3 "$BACKUP_DIR/onyx-$STAMP.db" "PRAGMA integrity_check;" | grep -Fx "ok"
-chmod 600 "$BACKUP_DIR/onyx-$STAMP.db"
-echo "$BACKUP_DIR/onyx-$STAMP.db"
+DEST_DIR="$(mktemp -d "$BACKUP_DIR/onyx-XXXXXXXX")"
+python3 "$(dirname "$0")/database.py" backup "$DB_PATH" "$DEST_DIR/onyx.db"
+echo "$DEST_DIR/onyx.db"
