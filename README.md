@@ -55,8 +55,11 @@ browser. STOP persists STOPPED, blocks new entries, and closes paper positions
 at fresh executable bid/ask quotes. If fresh quotes are unavailable, the
 service remains STOPPING and retries rather than fabricating a close.
 
-The dashboard displays paper account state and strategy statistics. Engine
-health is reported by the separate service status persisted in SQLite.
+The dashboard displays paper account state and strategy statistics. The engine
+persists a heartbeat and scan health in SQLite; a running heartbeat older than
+180 seconds is displayed as stale. Engine and market-data status are separate.
+The exchange indicator reports public BingX market data only, not authenticated
+exchange connectivity.
 
 Remote binding is disabled unless `DASHBOARD_HOST` is explicitly configured
 and `DASHBOARD_TOKEN` is at least 32 characters. Remote HTTP requests require

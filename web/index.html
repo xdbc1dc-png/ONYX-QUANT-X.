@@ -60,7 +60,7 @@ linear-gradient(#b688ff20 1px,transparent 1px),linear-gradient(90deg,#b688ff20 1
   <div class="brand-mark"><div class="infinity">∞</div><div class="brand-mini">LIMITLESS<b>TRADE. EVOLVE. GROW.</b></div></div>
   <div class="title"><h1>ONYX QUANT-<span>X</span></h1><div class="subtitle">AUTONOMOUS TRADING INTELLIGENCE</div></div>
   <div class="online">
-   <div class="online-row"><div class="shield">✓</div><div><strong>SYSTEM ONLINE</strong><small id="modeText">PAPER MODE</small></div></div>
+   <div class="online-row"><div class="shield">✓</div><div><strong id="engineStatus">ENGINE STATUS UNKNOWN</strong><small id="modeText">PAPER MODE • PUBLIC DATA ONLY</small></div></div>
    <div class="controls"><button class="start" id="startButton" type="button" onclick="control('start')">START</button><button class="stop" id="stopButton" type="button" onclick="control('stop')">STOP</button></div>
   </div>
  </header>
@@ -125,6 +125,9 @@ function render(s){
  $("drawdown").textContent=num(a.drawdown_pct)+"%";$("dailyLoss").textContent=num(a.daily_loss_pct)+"%";
  $("modeValue").textContent=safe(s.mode||"PAPER");$("modeText").textContent=(s.mode||"PAPER")+" MODE";
  $("liveMode").textContent="Mode: "+(s.mode||"PAPER");
+ const health=s.health||{};
+ $("engineStatus").textContent="ENGINE "+safe(health.status||"NOT OBSERVED");
+ $("modeText").textContent=(s.mode||"PAPER")+" MODE • BINGX PUBLIC DATA "+safe(health.market_data||"NOT OBSERVED");
  const initial=Number(a.initial_cash||100), pct=(equity/initial-1)*100;
  $("equityChange").textContent=(pct>=0?"▲ ":"▼ ") + Math.abs(pct).toFixed(2)+"%";
  $("equityChange").className="change"+(pct<0?" down":"");$("chartBadge").textContent=(pct>=0?"+":"")+pct.toFixed(2)+"%";

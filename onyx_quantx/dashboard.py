@@ -86,9 +86,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "events": broker.recent_events(50),
                     "operating_state": broker.operating_state(),
                     "health": {
-                        "engine": "not_observed",
-                        "market_data": "not_observed",
-                        "exchange": "not_observed",
+                        **broker.engine_health(),
+                        "exchange": "public_market_data_only",
                     },
                     "mode": "PAPER",
                     "live_trading_enabled": False,

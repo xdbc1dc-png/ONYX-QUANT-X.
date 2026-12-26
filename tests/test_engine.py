@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from onyx_quantx.engine import TIMEFRAMES, candle_frame
+from onyx_quantx.engine import PaperTradingEngine, TIMEFRAMES, candle_frame
 
 
 class CandleFrameTests(unittest.TestCase):
@@ -55,6 +55,31 @@ class CandleFrameTests(unittest.TestCase):
         with patch("onyx_quantx.engine.time.time", return_value=now_ms / 1000):
             with self.assertRaisesRegex(ValueError, "OHLC bounds"):
                 candle_frame(rows, "5m")
+
+class EngineHealthTests(unittest.TestCase):
+    def test_market_data_health_requires_observed_symbol_data(self):
+        self.assertEqual(
+            PaperTradingEngine._market_data_health({"results": []}),
+            "NOT_OBSERVED",
+        )
+        self.assertEqual(
+            PaperTradingEngine._market_data_health({
+                "results": [{"status": "UNIVERSE_SCAN_ERROR"}]
+            }),
+            "UNAVAILABLE",
+        )
+        self.assertEqual(
+            PaperTradingEngine._market_data_health({
+                "results": [{"signal": {}}, {"status": "DATA_ERROR"}]
+            }),
+            "DEGRADED",
+        )
+        self.assertEqual(
+            PaperTradingEngine._market_data_health({
+                "results": [{"signal": {}}]
+            }),
+            "HEALTHY",
+        )
 
 
 if __name__ == "__main__":

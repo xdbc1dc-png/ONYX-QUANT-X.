@@ -91,6 +91,18 @@ class PaperBroker:
                         CHECK(status IN ('STARTING','RUNNING','STOPPING','STOPPED','ERROR')),
                     updated_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS engine_health (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    status TEXT NOT NULL
+                        CHECK(status IN ('STARTING','RUNNING','STOPPING','STOPPED','ERROR')),
+                    market_data TEXT NOT NULL
+                        CHECK(market_data IN ('NOT_OBSERVED','HEALTHY','DEGRADED','UNAVAILABLE')),
+                    last_heartbeat REAL,
+                    last_scan_at REAL,
+                    scan_count INTEGER NOT NULL DEFAULT 0,
+                    last_error_type TEXT
+                );
             """)
 
             # Initialise only once. Never reset an existing account on restart.
@@ -109,6 +121,11 @@ class PaperBroker:
                 (id,desired_state,status,updated_at)
                 VALUES (1,'STOPPED','STOPPED',?)
             """, (time.time(),))
+            db.execute("""
+                INSERT OR IGNORE INTO engine_health
+                (id,status,market_data,last_heartbeat,last_scan_at,scan_count,last_error_type)
+                VALUES (1,'STOPPED','NOT_OBSERVED',NULL,NULL,0,NULL)
+            """)
 
     def _db(self):
         db = sqlite3.connect(self.db_path, timeout=15)
@@ -622,3 +639,71 @@ class PaperBroker:
             })
 
         return self.operating_state()
+
+    def record_engine_health(
+        self, status, market_data="NOT_OBSERVED", *,
+        scan_completed=False, error_type=None,
+    ):
+        if status not in {"STARTING", "RUNNING", "STOPPING", "STOPPED", "ERROR"}:
+            raise ValueError("invalid engine health status")
+        if market_data not in {
+            "NOT_OBSERVED", "HEALTHY", "DEGRADED", "UNAVAILABLE"
+        }:
+            raise ValueError("invalid market data health")
+        if not isinstance(scan_completed, bool):
+            raise ValueError("scan_completed must be boolean")
+        if error_type is not None and (
+            not isinstance(error_type, str) or not error_type
+        ):
+            raise ValueError("error_type must be a non-empty string or None")
+
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                UPDATE engine_health
+                SET status=?,
+                    market_data=?,
+                    last_heartbeat=?,
+                    last_scan_at=CASE WHEN ? THEN ? ELSE last_scan_at END,
+                    scan_count=scan_count + ?,
+                    last_error_type=?
+                WHERE id=1
+            """, (
+                status, market_data, now, int(scan_completed), now,
+                int(scan_completed), error_type,
+            ))
+
+    def heartbeat_engine(self):
+        with self._db() as db:
+            db.execute(
+                "UPDATE engine_health SET last_heartbeat=? WHERE id=1",
+                (time.time(),),
+            )
+
+    def engine_health(self, stale_after=180.0):
+        if (
+            isinstance(stale_after, bool)
+            or not isinstance(stale_after, (int, float))
+            or not math.isfinite(stale_after)
+            or stale_after <= 0
+        ):
+            raise ValueError("stale_after must be positive and finite")
+
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM engine_health WHERE id=1"
+            ).fetchone()
+        if row is None:
+            raise ValueError("engine health record is missing")
+
+        health = dict(row)
+        heartbeat = health["last_heartbeat"]
+        age = None if heartbeat is None else max(0.0, time.time() - heartbeat)
+        health["heartbeat_age_seconds"] = age
+        health["reported_status"] = health["status"]
+        if health["status"] in {"STARTING", "RUNNING"} and (
+            age is None or age > stale_after
+        ):
+            health["status"] = "STALE"
+        return health

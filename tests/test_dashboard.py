@@ -46,6 +46,18 @@ class DashboardSecurityTests(unittest.TestCase):
                 thread.start()
                 base = f"http://127.0.0.1:{server.server_address[1]}"
                 try:
+                    with urlopen(base + "/api/state") as response:
+                        state = json.loads(response.read())
+                    self.assertEqual(
+                        state["health"]["status"], "STOPPED"
+                    )
+                    self.assertEqual(
+                        state["health"]["market_data"], "NOT_OBSERVED"
+                    )
+                    self.assertEqual(
+                        state["health"]["exchange"], "public_market_data_only"
+                    )
+
                     for action, expected in (
                         ("start", "RUNNING"),
                         ("stop", "STOPPED"),

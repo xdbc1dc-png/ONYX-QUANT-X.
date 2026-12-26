@@ -150,6 +150,8 @@ class PaperTradingEngine:
 
         for symbol in active_symbols:
             try:
+                if self._service_mode:
+                    self.broker.heartbeat_engine()
                 self._ensure_markets()
                 snap, frames = self._frames(symbol)
                 bid = float(snap["bid"])
@@ -259,19 +261,32 @@ class PaperTradingEngine:
                 positions = self.broker.snapshot()["open_positions"]
                 if positions:
                     self.broker.set_operating_status("STOPPING")
+                    self.broker.record_engine_health("STOPPING")
                     self._close_positions_for_shutdown(positions)
                     positions = self.broker.snapshot()["open_positions"]
                 if not positions:
                     self.broker.set_operating_status("STOPPED")
+                    self.broker.record_engine_health("STOPPED")
                 time.sleep(min(interval, 5) if positions else interval)
                 continue
 
             try:
                 self.broker.set_operating_status("RUNNING")
+                self.broker.record_engine_health("RUNNING")
                 report = self.run_once()
+                self.broker.record_engine_health(
+                    "RUNNING",
+                    self._market_data_health(report),
+                    scan_completed=True,
+                )
                 print(json.dumps(report, indent=2, default=str), flush=True)
             except Exception as exc:
                 self.broker.set_operating_status("ERROR")
+                self.broker.record_engine_health(
+                    "ERROR", "UNAVAILABLE",
+                    scan_completed=True,
+                    error_type=type(exc).__name__,
+                )
                 print(json.dumps({
                     "mode": "PAPER",
                     "status": "ENGINE_ERROR",
@@ -280,6 +295,24 @@ class PaperTradingEngine:
                 time.sleep(min(interval, 5))
                 continue
             time.sleep(interval)
+
+    @staticmethod
+    def _market_data_health(report):
+        results = report.get("results", [])
+        observed = any("signal" in result for result in results)
+        failed = any(
+            result.get("status") in {
+                "UNIVERSE_SCAN_ERROR", "DATA_ERROR", "SCAN_ERROR"
+            }
+            for result in results
+        )
+        if observed and failed:
+            return "DEGRADED"
+        if observed:
+            return "HEALTHY"
+        if failed:
+            return "UNAVAILABLE"
+        return "NOT_OBSERVED"
 
     def _close_positions_for_shutdown(self, positions):
         """Flatten paper positions only when a fresh executable quote is available."""

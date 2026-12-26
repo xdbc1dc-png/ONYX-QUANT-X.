@@ -83,7 +83,6 @@ class PaperBrokerTests(unittest.TestCase):
             "BTC/USDT", "buy", 100, 1, require_running=True
         )
         self.assertFalse(denied["opened"])
-
         self.broker.request_operating_state("RUNNING")
         restarted = PaperBroker(db_path=self.db_path)
         self.assertEqual(restarted.operating_state()["desired_state"], "RUNNING")
@@ -98,6 +97,42 @@ class PaperBrokerTests(unittest.TestCase):
             "ETH/USDT", "buy", 100, 1, require_running=True
         )
         self.assertFalse(denied["opened"])
+
+    def test_engine_health_is_persistent_and_detects_stale_heartbeat(self):
+        initial = self.broker.engine_health()
+        self.assertEqual(initial["status"], "STOPPED")
+        self.assertIsNone(initial["last_heartbeat"])
+
+        self.broker.record_engine_health(
+            "RUNNING", "HEALTHY", scan_completed=True
+        )
+        health = PaperBroker(db_path=self.db_path).engine_health()
+        self.assertEqual(health["status"], "RUNNING")
+        self.assertEqual(health["market_data"], "HEALTHY")
+        self.assertEqual(health["scan_count"], 1)
+        self.assertIsNotNone(health["last_scan_at"])
+
+        with patch(
+            "onyx_quantx.paper.time.time",
+            return_value=health["last_heartbeat"] + 31,
+        ):
+            stale = self.broker.engine_health(stale_after=30)
+        self.assertEqual(stale["status"], "STALE")
+        self.assertEqual(stale["reported_status"], "RUNNING")
+
+    def test_engine_health_rejects_unknown_states(self):
+        with self.assertRaisesRegex(ValueError, "engine health status"):
+            self.broker.record_engine_health("CONNECTED")
+        with self.assertRaisesRegex(ValueError, "market data health"):
+            self.broker.record_engine_health("RUNNING", "CONNECTED")
+
+    def test_engine_health_table_is_created_for_existing_database(self):
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("DROP TABLE engine_health")
+
+        migrated = PaperBroker(db_path=self.db_path)
+
+        self.assertEqual(migrated.engine_health()["status"], "STOPPED")
 
     def test_shutdown_flattens_paper_positions_at_executable_quote(self):
         self.broker.request_operating_state("RUNNING")
@@ -149,6 +184,9 @@ class PaperBrokerTests(unittest.TestCase):
 
         self.assertEqual(calls, ["RUNNING"])
         self.assertEqual(self.broker.operating_state()["status"], "STOPPED")
+        health = self.broker.engine_health()
+        self.assertEqual(health["scan_count"], 1)
+        self.assertEqual(health["market_data"], "NOT_OBSERVED")
 
 
 if __name__ == "__main__":
