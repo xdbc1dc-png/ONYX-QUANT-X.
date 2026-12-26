@@ -420,6 +420,32 @@ class ProtectionAdjustmentTests(unittest.TestCase):
             "old-stop", "BTC-USDT",
         )
         self.assertEqual(self.engine.gateway.submit_order.call_count, 2)
+        for call in self.engine.gateway.submit_order.call_args_list:
+            self.assertNotIn("reduce_only", call.kwargs)
+
+    def test_one_way_adjustment_uses_reduce_only(self):
+        position = {**self.position, "positionSide": "BOTH", "positionAmt": "-0.005"}
+        mismatched = {
+            "symbol": "BTC-USDT",
+            "positionSide": "BOTH",
+            "side": "BUY",
+            "type": "STOP_MARKET",
+            "orderId": "old-stop",
+            "origQty": "0.01",
+        }
+        self.engine.gateway.cancel_order.return_value = {"state": "CANCELLED"}
+        self.engine.gateway.submit_order.side_effect = [
+            {"state": "ACKNOWLEDGED", "orderId": "new-stop", "clientOrderId": "c1"},
+            {"state": "ACKNOWLEDGED", "orderId": "new-tp", "clientOrderId": "c2"},
+        ]
+        self.engine.gateway.fetch_order.return_value = {"state": "ACKNOWLEDGED"}
+
+        adjusted = self.engine._adjust_protection_for_position(
+            position, [mismatched],
+        )
+        self.assertEqual(len(adjusted), 2)
+        for call in self.engine.gateway.submit_order.call_args_list:
+            self.assertIs(call.kwargs["reduce_only"], True)
 
     def test_missing_protection_readback_halts_adjustment(self):
         self.engine.gateway.submit_order.return_value = {
@@ -592,6 +618,7 @@ class DeterministicLiveSimulatorTests(unittest.TestCase):
         self.engine.gateway.set_leverage.return_value = {"longLeverage": 5}
         self.engine.gateway.new_client_order_id.return_value = "onyx-entry-1"
         self.engine.client = Mock()
+        self.engine.currency = "USDT"
         self.engine.client.leverage.return_value = {
             "data": {"longLeverage": 5, "shortLeverage": 5},
         }
@@ -620,6 +647,19 @@ class DeterministicLiveSimulatorTests(unittest.TestCase):
         )
 
     def test_full_fill_and_protection_are_reconciled_by_simulator(self):
+        self.engine.client.positions.return_value = {"data": [{
+            "symbol": "BTC-USDT", "positionSide": "LONG",
+            "positionAmt": "0.001", "avgPrice": "100",
+        }]}
+        self.engine.client.open_orders.return_value = {"data": [{
+            "symbol": "BTC-USDT", "positionSide": "LONG", "side": "SELL",
+            "type": "STOP_MARKET", "status": "NEW", "orderID": "sl-1",
+            "origQty": "0.001", "executedQty": "0", "stopPrice": "99",
+        }, {
+            "symbol": "BTC-USDT", "positionSide": "LONG", "side": "SELL",
+            "type": "TAKE_PROFIT_MARKET", "status": "NEW", "orderID": "tp-1",
+            "origQty": "0.001", "executedQty": "0", "stopPrice": "102",
+        }]}
         self.engine.gateway.submit_market_order.return_value = {
             "state": "ACKNOWLEDGED",
             "orderId": "entry-1",
@@ -647,6 +687,19 @@ class DeterministicLiveSimulatorTests(unittest.TestCase):
         self.assertEqual(self.state.live_snapshot()["risk_decisions"][0]["allowed"], 1)
 
     def test_partial_fill_cancelled_before_protection_submission(self):
+        self.engine.client.positions.return_value = {"data": [{
+            "symbol": "BTC-USDT", "positionSide": "LONG",
+            "positionAmt": "0.0005", "avgPrice": "100",
+        }]}
+        self.engine.client.open_orders.return_value = {"data": [{
+            "symbol": "BTC-USDT", "positionSide": "LONG", "side": "SELL",
+            "type": "STOP_MARKET", "status": "NEW", "orderID": "sl-1",
+            "origQty": "0.0005", "executedQty": "0", "stopPrice": "99",
+        }, {
+            "symbol": "BTC-USDT", "positionSide": "LONG", "side": "SELL",
+            "type": "TAKE_PROFIT_MARKET", "status": "NEW", "orderID": "tp-1",
+            "origQty": "0.0005", "executedQty": "0", "stopPrice": "102",
+        }]}
         self.engine.gateway.submit_market_order.return_value = {
             "state": "ACKNOWLEDGED",
             "orderId": "entry-1",

@@ -681,6 +681,7 @@ class LiveTradingEngine:
         absolute_quantity = abs(quantity)
         symbol = str(position["symbol"])
         position_side = str(position["positionSide"]).upper()
+        one_way_mode = position_side == "BOTH"
         if position_side == "BOTH":
             position_side = "LONG" if quantity > 0 else "SHORT"
         if position_side not in {"LONG", "SHORT"}:
@@ -738,16 +739,18 @@ class LiveTradingEngine:
 
         for protection_type, order_type, trigger in requested:
             client_order_id = f"onyx-protection-{uuid.uuid4().hex}"
-            result = self.gateway.submit_order(
-                symbol,
-                order_type,
-                close_side,
-                absolute_quantity,
-                stop_price=trigger,
-                position_side=position_side,
-                reduce_only=True,
-                client_order_id=client_order_id,
-            )
+            submit_params = {
+                "symbol": symbol,
+                "order_type": order_type,
+                "side": close_side,
+                "quantity": absolute_quantity,
+                "stop_price": trigger,
+                "position_side": "BOTH" if one_way_mode else position_side,
+                "client_order_id": client_order_id,
+            }
+            if one_way_mode:
+                submit_params["reduce_only"] = True
+            result = self.gateway.submit_order(**submit_params)
             order_id = result.get("orderId")
             if result.get("state") != "ACKNOWLEDGED" or order_id in (None, ""):
                 return False
@@ -1540,60 +1543,84 @@ class LiveTradingEngine:
         protection_error_type = None
         if final["state"] in {"FILLED", "CANCELLED"} and exchange_id:
             try:
-                stop_order = self.gateway.submit_order(
-                    bingx_symbol,
-                    "STOP_MARKET",
-                    "SELL" if side == "BUY" else "BUY",
-                    protection_quantity,
-                    stop_price=stop_price,
-                    position_side=position_side,
-                    reduce_only=True,
-                    client_order_id=f"onyx-protection-sl-{uuid.uuid4().hex}",
-                )
-                take_order = self.gateway.submit_order(
-                    bingx_symbol,
-                    "TAKE_PROFIT_MARKET",
-                    "SELL" if side == "BUY" else "BUY",
-                    protection_quantity,
-                    stop_price=take_profit,
-                    position_side=position_side,
-                    reduce_only=True,
-                    client_order_id=f"onyx-protection-tp-{uuid.uuid4().hex}",
-                )
+                stop_client_id = f"onyx-protection-sl-{uuid.uuid4().hex}"
+                take_client_id = f"onyx-protection-tp-{uuid.uuid4().hex}"
+                stop_params = {
+                    "symbol": bingx_symbol,
+                    "order_type": "STOP_MARKET",
+                    "side": "SELL" if side == "BUY" else "BUY",
+                    "quantity": protection_quantity,
+                    "stop_price": stop_price,
+                    "position_side": position_side,
+                    "client_order_id": stop_client_id,
+                }
+                take_params = {
+                    "symbol": bingx_symbol,
+                    "order_type": "TAKE_PROFIT_MARKET",
+                    "side": "SELL" if side == "BUY" else "BUY",
+                    "quantity": protection_quantity,
+                    "stop_price": take_profit,
+                    "position_side": position_side,
+                    "client_order_id": take_client_id,
+                }
+                if position_side == "BOTH":
+                    stop_params["reduce_only"] = True
+                    take_params["reduce_only"] = True
+                stop_order = self.gateway.submit_order(**stop_params)
+                take_order = self.gateway.submit_order(**take_params)
                 protection_ids = (
                     stop_order.get("orderId"),
                     take_order.get("orderId"),
                 )
                 if all(protection_ids):
-                    statuses = [
-                        self.gateway.fetch_order(order_id, bingx_symbol)
-                        for order_id in protection_ids
-                    ]
-                    protection_verified = all(
-                        status["state"] == "ACKNOWLEDGED"
-                        for status in statuses
+                    position_payload = self.client.positions(
+                        symbol=bingx_symbol,
+                        currency=self.currency,
+                    ).get("data")
+                    open_payload = self.client.open_orders(
+                        symbol=bingx_symbol,
+                        currency=self.currency,
+                    ).get("data")
+                    positions = (
+                        position_payload if isinstance(position_payload, list) else []
                     )
-                    for protection_type, order_id, trigger_price, status in (
-                        ("STOP_LOSS", protection_ids[0], stop_price, statuses[0]),
-                        ("TAKE_PROFIT", protection_ids[1], take_profit, statuses[1]),
-                    ):
-                        self.state.save_protection_order(
-                            order_id,
-                            protection_type,
-                            bingx_symbol,
-                            "SELL" if side == "BUY" else "BUY",
-                            protection_quantity,
-                            trigger_price,
-                            status=status["state"],
-                            client_order_id=(
-                                stop_order["clientOrderId"]
-                                if protection_type == "STOP_LOSS"
-                                else take_order["clientOrderId"]
-                            ),
-                            parent_client_order_id=client_order_id,
-                            verified=status["state"] == "ACKNOWLEDGED",
-                            raw_response=status,
+                    open_orders = (
+                        open_payload if isinstance(open_payload, list) else []
+                    )
+                    matching_positions = [
+                        position for position in positions
+                        if isinstance(position, dict)
+                        and str(position.get("symbol", "")) == bingx_symbol
+                        and str(position.get("positionSide", "")).upper()
+                            in {position_side, "BOTH"}
+                        and abs(Decimal(str(position.get("positionAmt", "0"))))
+                            == protection_quantity
+                    ]
+                    if len(matching_positions) == 1:
+                        verified = self._verified_protection_orders(
+                            matching_positions[0], open_orders,
                         )
+                        types = {
+                            item["protection_type"] for item in verified
+                        }
+                        protection_verified = types == {
+                            "STOP_LOSS", "TAKE_PROFIT",
+                        }
+                        if protection_verified:
+                            for item in verified:
+                                self.state.save_protection_order(
+                                    item["exchange_order_id"],
+                                    item["protection_type"],
+                                    item["symbol"],
+                                    item["side"],
+                                    item["quantity"],
+                                    item["trigger_price"],
+                                    status=item["status"],
+                                    client_order_id=item["client_order_id"],
+                                    parent_client_order_id=client_order_id,
+                                    verified=True,
+                                    raw_response=item["raw_response"],
+                                )
             except Exception as exc:
                 protection_verified = False
                 protection_error_type = type(exc).__name__

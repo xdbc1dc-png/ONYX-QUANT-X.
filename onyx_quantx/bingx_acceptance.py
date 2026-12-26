@@ -208,6 +208,8 @@ def run_demo_acceptance(
             raise ValueError("BingX contract is not marked active")
         if str(contract.get("apiStateOpen", "")).lower() != "true":
             raise ValueError("BingX contract API entries are not enabled")
+        if str(contract.get("apiStateClose", "")).lower() != "true":
+            raise ValueError("BingX contract API closures are not enabled")
         quantity_precision = _precision(
             contract.get("quantityPrecision"), "quantity precision"
         )
@@ -306,10 +308,10 @@ def run_demo_acceptance(
             raise ValueError("demo account must already be in dual-side position mode")
 
         existing_positions = [
-            row for row in _positions(client, symbol)
+            row for row in _positions(client, None)
             if _position_quantity(row) > 0
         ]
-        existing_orders = _open_orders(client, symbol)
+        existing_orders = _open_orders(client, None)
         if existing_positions or existing_orders:
             raise ValueError(
                 "selected symbol must have no existing positions or open orders; "
@@ -637,10 +639,10 @@ def run_demo_acceptance(
                 "source": "BingX position history V2",
             })
             final_positions = [
-                row for row in _positions(client, symbol)
+                row for row in _positions(client, None)
                 if _position_quantity(row) > 0
             ]
-            final_orders = _open_orders(client, symbol)
+            final_orders = _open_orders(client, None)
             if final_positions or final_orders:
                 raise ValueError("selected symbol is not flat after acceptance run")
             final_balance = _rows(
