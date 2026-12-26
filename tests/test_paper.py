@@ -157,7 +157,7 @@ class PaperBrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.snapshot()["open_positions"], [])
         self.assertEqual(self.broker.history()[0]["reason"], "operator_stop")
 
-    def test_persistent_engine_uses_saved_state_without_dashboard_connection(self):
+    def test_engine_restart_requires_new_start(self):
         self.broker.request_operating_state("RUNNING")
         engine = object.__new__(PaperTradingEngine)
         engine.broker = self.broker
@@ -173,6 +173,9 @@ class PaperBrokerTests(unittest.TestCase):
 
         def stop_loop(_):
             sleeps.append(True)
+            if len(sleeps) == 1:
+                self.assertEqual(self.broker.operating_state()["desired_state"], "STOPPED")
+                self.broker.request_operating_state("RUNNING")
             if len(sleeps) == 2:
                 raise StopIteration
 

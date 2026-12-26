@@ -13,6 +13,17 @@ from onyx_quantx.paper import PaperBroker
 
 
 class DashboardSecurityTests(unittest.TestCase):
+    def test_exchange_raw_response_is_not_returned_to_dashboard(self):
+        self.assertEqual(
+            dashboard._public_row({
+                "symbol": "BTC-USDT",
+                "raw_response": "private",
+                "raw_intent": "private",
+                "details": "private",
+            }),
+            {"symbol": "BTC-USDT"},
+        )
+
     def test_loopback_binding_needs_no_remote_token(self):
         validate_binding("127.0.0.1", None)
         validate_binding("localhost", None)

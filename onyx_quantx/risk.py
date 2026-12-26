@@ -286,7 +286,7 @@ def validate_futures_order(
     )
     if any(not value.is_finite() for value in decimal_values):
         return _reject("non-finite futures risk input")
-    if not exchange_connected:
+    if exchange_connected is not True:
         return _reject("exchange disconnected")
     if equity <= 0 or available_margin < 0:
         return _reject("no available margin")
@@ -294,6 +294,16 @@ def validate_futures_order(
         return _reject("invalid reserved margin")
     if proposed_notional <= 0:
         return _reject("invalid proposed notional")
+    if (
+        spread_bps < 0 or liquidity_usd < 0 or data_age_seconds < 0
+        or open_position_count < 0
+        or open_position_count != open_position_count.to_integral_value()
+        or current_exposure < 0 or correlated_exposure < 0
+        or day_start_equity <= 0 or peak_equity <= 0
+    ):
+        return _reject("invalid futures risk input")
+    if proposed_notional < Decimal(str(limits.minimum_notional)):
+        return _reject("below minimum notional")
     if leverage <= 0 or leverage > Decimal(str(limits.max_leverage)):
         return _reject("leverage limit breached")
     if spread_bps > Decimal(str(limits.max_spread_bps)):
@@ -330,8 +340,8 @@ def validate_futures_order(
     return {
         "allowed": True,
         "reason": "approved by central futures risk engine",
-        "required_margin": float(required_margin),
-        "proposed_notional": float(proposed_notional),
+        "required_margin": required_margin,
+        "proposed_notional": proposed_notional,
     }
 
 
@@ -390,6 +400,7 @@ def size_futures_order(
         return _reject("invalid futures minimum notional")
     if not minimum_notional.is_finite() or minimum_notional <= 0:
         return _reject("invalid futures minimum notional")
+    minimum_notional = max(minimum_notional, Decimal(str(limits.minimum_notional)))
 
     stop_fraction = stop_distance / price
     if not Decimal(0) < stop_fraction <= Decimal("0.20"):
@@ -407,9 +418,9 @@ def size_futures_order(
         equity * Decimal(str(limits.max_portfolio_exposure_pct))
         - current_exposure
     )
-    margin_cap = max(
-        Decimal(0), available_margin - reserved_margin
-    ) * leverage
+    free_margin = max(Decimal(0), available_margin - reserved_margin)
+    entry_fee_rate = Decimal(str(limits.estimated_fee_rate))
+    margin_cap = free_margin / (Decimal(1) / leverage + entry_fee_rate)
     notional = min(
         risk_notional, single_position_cap, portfolio_cap, margin_cap
     )
@@ -432,20 +443,17 @@ def size_futures_order(
     if actual_notional > notional:
         return _reject("rounded quantity exceeds portfolio sizing limit")
 
-    actual_notional_float = float(actual_notional)
-    required_margin = actual_notional_float / float(leverage)
+    required_margin = actual_notional / leverage
     return {
         "allowed": True,
         "reason": "sized within central futures risk limits",
-        "quantity": float(quantity),
-        "notional": actual_notional_float,
+        "quantity": quantity,
+        "notional": actual_notional,
         "required_margin": required_margin,
-        "risk_budget": float(risk_budget),
-        "risk_notional": float(risk_notional),
-        "single_position_cap": float(single_position_cap),
-        "portfolio_cap": float(max(Decimal(0), portfolio_cap)),
-        "margin_cap": float(margin_cap),
-        "estimated_round_trip_cost": float(
-            Decimal(str(actual_notional_float)) * cost_fraction
-        ),
+        "risk_budget": risk_budget,
+        "risk_notional": risk_notional,
+        "single_position_cap": single_position_cap,
+        "portfolio_cap": max(Decimal(0), portfolio_cap),
+        "margin_cap": margin_cap,
+        "estimated_round_trip_cost": actual_notional * cost_fraction,
     }

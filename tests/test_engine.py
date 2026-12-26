@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from onyx_quantx.engine import (
     TIMEFRAMES,
@@ -96,6 +96,61 @@ class EngineHealthTests(unittest.TestCase):
         self.assertIsNone(LiveTradingEngine._filled_quantity({
             "response": {"data": {}}
         }))
+
+    def test_authentication_failure_blocks_live_entries(self):
+        engine = object.__new__(LiveTradingEngine)
+        engine.ready = True
+        engine.state = Mock()
+        engine.state.operating_state.return_value = {
+            "desired_state": "RUNNING", "emergency_halt": 0,
+        }
+        engine.reconcile = Mock(side_effect=RuntimeError("invalid credential"))
+        engine.gateway = Mock()
+        result = engine.run_once()
+        self.assertEqual(result["status"], "RECONCILIATION_ERROR")
+        engine.gateway.submit_market_order.assert_not_called()
+        self.assertNotIn("invalid credential", str(result))
+
+    def test_unverified_live_entry_halts_even_after_reconciliation(self):
+        engine = object.__new__(LiveTradingEngine)
+        engine.ready = True
+        engine.state = Mock()
+        engine.state.operating_state.return_value = {
+            "desired_state": "RUNNING", "emergency_halt": 0,
+        }
+        engine.reconcile = Mock()
+        engine.gateway = Mock()
+        result = engine.run_once()
+        self.assertEqual(result["status"], "HALTED")
+        self.assertFalse(result["live_trading_enabled"])
+        engine.state.set_emergency_halt.assert_called_once()
+        engine.gateway.submit_market_order.assert_not_called()
+
+    def test_startup_reconciliation_does_not_cancel_pending_stop(self):
+        engine = object.__new__(LiveTradingEngine)
+        engine.client = Mock()
+        engine.client.account_balance.return_value = {"data": [{
+            "asset": "USDT", "balance": "100", "equity": "100",
+            "availableMargin": "100", "usedMargin": "0",
+        }]}
+        engine.client.positions.return_value = {"data": []}
+        engine.client.open_orders.return_value = {"data": []}
+        engine.client.contracts.return_value = {"data": [{"symbol": "BTC-USDT"}]}
+        engine.client.position_mode.return_value = {"data": {}}
+        engine.client.income.return_value = {"data": []}
+        engine.client.ticker.return_value = {"data": {"bid": "10", "ask": "11"}}
+        engine.state = Mock()
+        engine.state.live_snapshot.return_value = {"positions": []}
+        engine.state.operating_state.return_value = {
+            "desired_state": "STOPPED", "status": "STOPPING", "emergency_halt": 0,
+        }
+        engine.reconcile()
+        engine.state.set_operating_status.assert_called_once_with("STOPPING")
+        engine.state.set_operating_status.reset_mock()
+        engine.client.ticker.return_value = {"data": []}
+        with self.assertRaisesRegex(RuntimeError, "market data"):
+            engine.reconcile()
+        engine.state.set_operating_status.assert_not_called()
 
 
 if __name__ == "__main__":

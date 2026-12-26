@@ -835,6 +835,18 @@ class ExchangeStateStore:
                 "SELECT * FROM live_operating_control WHERE singleton=1"
             ).fetchone())
 
+    def stop_on_engine_start(self):
+        """Require a new START after restart without clearing an emergency halt."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE live_operating_control SET desired_state='STOPPED',"
+                "status=CASE WHEN emergency_halt=1 THEN 'HALTED' "
+                "WHEN desired_state='RUNNING' THEN 'STOPPING' "
+                "ELSE status END, updated_at=? WHERE singleton=1",
+                (time.time(),),
+            )
+
     def operating_state(self):
         with self._db() as db:
             row = db.execute(

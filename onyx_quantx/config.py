@@ -5,6 +5,13 @@ from dataclasses import dataclass, field
 from .bingx_client import PRODUCTION_BASE_URL
 
 
+def _env_bool(name, default):
+    value = os.getenv(name, default).strip().lower()
+    if value not in {"true", "false"}:
+        raise ValueError(f"{name} must be true or false")
+    return value == "true"
+
+
 @dataclass(frozen=True)
 class Config:
     mode: str = field(
@@ -30,12 +37,10 @@ class Config:
         default_factory=lambda: float(os.getenv("PAPER_COOLDOWN_SECONDS", "300"))
     )
     live_trading_enabled: bool = field(
-        default_factory=lambda:
-        os.getenv("LIVE_TRADING_ENABLED", "false").strip().lower() == "true"
+        default_factory=lambda: _env_bool("LIVE_TRADING_ENABLED", "false")
     )
     bingx_demo_mode: bool = field(
-        default_factory=lambda:
-        os.getenv("BINGX_DEMO_MODE", "false").strip().lower() == "true"
+        default_factory=lambda: _env_bool("BINGX_DEMO_MODE", "false")
     )
     bingx_base_url: str = field(
         default_factory=lambda: os.getenv(
