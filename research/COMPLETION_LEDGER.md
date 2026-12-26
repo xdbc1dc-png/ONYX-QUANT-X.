@@ -1,8 +1,8 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-deployment-health`
-**Head:** `d73face`
-**PR:** #13
+**Branch:** `copilot/onyx-performance`
+**Head:** `294073c`
+**PR:** #14
 **Updated:** 2026-12-26
 
 ## Completed
@@ -32,7 +32,7 @@
 
 ## Latest local validation
 
-- 148 tests passed.
+- 155 tests passed.
 - Ruff passed.
 - mypy passed.
 - Bandit passed.
@@ -48,6 +48,6 @@
 
 ## Exact next task
 
-Implement and test an explicit `DEMO` trading mode that uses the official VST
-endpoint and never enables production trading. Then continue position monitoring
-and dashboard integration.
+Implement partial-fill protection adjustment and verify the remaining STOP,
+restart, fee/funding and dashboard acceptance paths. Complete owner-independent
+tasks first; real exchange verification remains externally blocked.
