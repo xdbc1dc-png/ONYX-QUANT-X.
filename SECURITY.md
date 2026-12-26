@@ -6,8 +6,15 @@
   or the SQLite trading database. Do not add credentials to this project.
 - The dashboard binds to loopback by default. Remote binding requires an
   explicit host and a 32-character `DASHBOARD_TOKEN`; remote requests must use
-  a Bearer authorization header. Prefer an SSH tunnel and TLS-terminating
-  reverse proxy over public exposure.
+  a Bearer authorization header. Browser control requests must also be
+  same-origin. Prefer an SSH tunnel and TLS-terminating reverse proxy over
+  public exposure.
+- Dashboard START/STOP requests change persisted paper-service state only.
+  STOP blocks new service entries and the engine retries position closure
+  until a fresh executable quote is available. Dashboard disconnection does
+  not alter desired operating state.
+- The systemd examples run only the paper engine and dashboard. They do not
+  configure credentials, enable live trading, or deploy software.
 - Do not publish account data to GitHub Pages or another public static host.
 - Treat market data as untrusted input. Invalid/crossed quotes and malformed
   OHLCV are rejected by the scanner/strategy validation path. Do not bypass

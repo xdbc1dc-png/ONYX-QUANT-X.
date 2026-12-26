@@ -1,6 +1,7 @@
 """Automatic market scanner and paper-only execution engine."""
 import json
 import sqlite3
+import sys
 import time
 import math
 
@@ -55,7 +56,13 @@ class PaperTradingEngine:
         )
         self.cooldown = CFG.cooldown_seconds
         self._last_entry = {}
-        self.venue.markets()
+        self._markets_loaded = False
+        self._service_mode = False
+
+    def _ensure_markets(self):
+        if not self._markets_loaded:
+            self.venue.markets()
+            self._markets_loaded = True
 
     def _frames(self, symbol):
         snap = self.venue.snapshot(symbol, timeframe="1m", limit=150)
@@ -96,6 +103,7 @@ class PaperTradingEngine:
         market_data = {}
         for symbol in self.symbols:
             try:
+                self._ensure_markets()
                 snap, frames = self._frames(symbol)
                 bid = float(snap["bid"])
                 ask = float(snap["ask"])
@@ -138,7 +146,13 @@ class PaperTradingEngine:
                     "reason": "No qualifying paper signal"
                 }
 
-                if signal.side in ("buy", "sell"):
+                service_running = (
+                    not self._service_mode
+                    or self.broker.operating_state()["desired_state"] == "RUNNING"
+                )
+                if signal.side in ("buy", "sell") and not service_running:
+                    execution["reason"] = "New entries disabled by STOP request"
+                elif signal.side in ("buy", "sell"):
                     if signal.stop_distance <= 0:
                         execution["reason"] = "Rejected: no valid positive stop distance"
                     elif self._cooldown_active(symbol):
@@ -154,7 +168,8 @@ class PaperTradingEngine:
                             price=entry_price,
                             stop_distance=signal.stop_distance,
                             strategy="ensemble",
-                            target_r=2.0
+                            target_r=2.0,
+                            require_running=self._service_mode,
                         )
                         if execution.get("opened"):
                             self._last_entry[symbol] = time.time()
@@ -188,11 +203,65 @@ class PaperTradingEngine:
         }
 
     def run_forever(self, interval=None):
+        """Run as a persistent service, honoring durable dashboard state."""
         interval = float(interval or CFG.scan_interval)
+        self._service_mode = True
         while True:
-            report = self.run_once()
-            print(json.dumps(report, indent=2, default=str), flush=True)
+            state = self.broker.operating_state()
+            if state["desired_state"] == "STOPPED":
+                positions = self.broker.snapshot()["open_positions"]
+                if positions:
+                    self.broker.set_operating_status("STOPPING")
+                    self._close_positions_for_shutdown(positions)
+                    positions = self.broker.snapshot()["open_positions"]
+                if not positions:
+                    self.broker.set_operating_status("STOPPED")
+                time.sleep(min(interval, 5) if positions else interval)
+                continue
+
+            try:
+                self.broker.set_operating_status("RUNNING")
+                report = self.run_once()
+                print(json.dumps(report, indent=2, default=str), flush=True)
+            except Exception as exc:
+                self.broker.set_operating_status("ERROR")
+                print(json.dumps({
+                    "mode": "PAPER",
+                    "status": "ENGINE_ERROR",
+                    "error": str(exc),
+                }), file=sys.stderr, flush=True)
+                time.sleep(min(interval, 5))
+                continue
             time.sleep(interval)
+
+    def _close_positions_for_shutdown(self, positions):
+        """Flatten paper positions only when a fresh executable quote is available."""
+        for position in positions:
+            symbol = position["symbol"]
+            try:
+                self._ensure_markets()
+                snapshot = self.venue.snapshot(symbol, timeframe="1m", limit=80)
+                price = (
+                    float(snapshot["bid"])
+                    if position["side"] == "long"
+                    else float(snapshot["ask"])
+                )
+                result = self.broker.close_position(
+                    symbol, price, reason="operator_stop"
+                )
+                print(json.dumps({
+                    "mode": "PAPER",
+                    "event": "STOP_POSITION_CLOSE",
+                    "symbol": symbol,
+                    "result": result,
+                }, default=str), flush=True)
+            except Exception as exc:
+                print(json.dumps({
+                    "mode": "PAPER",
+                    "event": "STOP_POSITION_CLOSE_RETRY",
+                    "symbol": symbol,
+                    "error": str(exc),
+                }), file=sys.stderr, flush=True)
 
 
 # Backwards-compatible name for existing imports.

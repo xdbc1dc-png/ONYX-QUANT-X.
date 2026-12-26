@@ -1,8 +1,11 @@
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
+from unittest.mock import patch
 
+from onyx_quantx.engine import PaperTradingEngine
 from onyx_quantx.paper import PaperBroker
 
 
@@ -73,6 +76,79 @@ class PaperBrokerTests(unittest.TestCase):
             db.execute("UPDATE account SET cash=? WHERE id=1", (float("inf"),))
         with self.assertRaisesRegex(ValueError, "stored cash is invalid"):
             self.broker.snapshot()
+
+    def test_operating_state_is_durable_and_blocks_service_entries(self):
+        self.assertEqual(self.broker.operating_state()["desired_state"], "STOPPED")
+        denied = self.broker.open_position(
+            "BTC/USDT", "buy", 100, 1, require_running=True
+        )
+        self.assertFalse(denied["opened"])
+
+        self.broker.request_operating_state("RUNNING")
+        restarted = PaperBroker(db_path=self.db_path)
+        self.assertEqual(restarted.operating_state()["desired_state"], "RUNNING")
+        opened = restarted.open_position(
+            "BTC/USDT", "buy", 100, 1, require_running=True
+        )
+        self.assertTrue(opened["opened"])
+
+        stopping = restarted.request_operating_state("STOPPED")
+        self.assertEqual(stopping["status"], "STOPPING")
+        denied = restarted.open_position(
+            "ETH/USDT", "buy", 100, 1, require_running=True
+        )
+        self.assertFalse(denied["opened"])
+
+    def test_shutdown_flattens_paper_positions_at_executable_quote(self):
+        self.broker.request_operating_state("RUNNING")
+        opened = self.broker.open_position("BTC/USDT", "buy", 100, 1)
+        self.assertTrue(opened["opened"])
+        self.broker.request_operating_state("STOPPED")
+
+        class Venue:
+            def markets(self):
+                return {}
+
+            def snapshot(self, symbol, timeframe, limit):
+                return {"bid": 99, "ask": 101}
+
+        engine = object.__new__(PaperTradingEngine)
+        engine.broker = self.broker
+        engine.venue = Venue()
+        engine._markets_loaded = False
+        engine._close_positions_for_shutdown(
+            self.broker.snapshot()["open_positions"]
+        )
+
+        self.assertEqual(self.broker.snapshot()["open_positions"], [])
+        self.assertEqual(self.broker.history()[0]["reason"], "operator_stop")
+
+    def test_persistent_engine_uses_saved_state_without_dashboard_connection(self):
+        self.broker.request_operating_state("RUNNING")
+        engine = object.__new__(PaperTradingEngine)
+        engine.broker = self.broker
+        engine._service_mode = False
+        calls = []
+
+        def run_once():
+            calls.append(self.broker.operating_state()["desired_state"])
+            self.broker.request_operating_state("STOPPED")
+            return {"mode": "PAPER"}
+
+        sleeps = []
+
+        def stop_loop(_):
+            sleeps.append(True)
+            if len(sleeps) == 2:
+                raise StopIteration
+
+        with patch.object(engine, "run_once", side_effect=run_once):
+            with patch("onyx_quantx.engine.time.sleep", side_effect=stop_loop):
+                with self.assertRaises(StopIteration):
+                    engine.run_forever(interval=5)
+
+        self.assertEqual(calls, ["RUNNING"])
+        self.assertEqual(self.broker.operating_state()["status"], "STOPPED")
 
 
 if __name__ == "__main__":

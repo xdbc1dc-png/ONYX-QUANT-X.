@@ -31,10 +31,11 @@ python -m unittest discover -s tests -v
 python -m onyx_quantx --venue bingx --symbols BTC/USDT,ETH/USDT --once
 ```
 
-The scanner supports the public `coinbase` and `bingx` CCXT adapters. It
-currently runs one venue per engine instance; do not run multiple engine
-instances against one database as a substitute for a coordinated multi-venue
-allocator.
+The scanner supports public market-data access through the `coinbase` and
+`bingx` CCXT adapters. This does not verify perpetual-product availability or
+account eligibility. It currently runs one venue per engine instance; do not
+run multiple engine instances against one database as a substitute for a
+coordinated multi-venue allocator.
 
 Configuration is environment-based: `TRADING_MODE` must be `paper`,
 `PAPER_START_USD` defaults to `100`, `PAPER_DB_PATH` selects the SQLite file,
@@ -43,10 +44,17 @@ There are no API-key settings.
 
 ## Dashboard
 
-Run `python -m onyx_quantx.dashboard`. It binds to `127.0.0.1:8765` by default.
-The read-only dashboard reports equity, cash, P&L, exposure, drawdown, daily
-loss, closed-trade statistics and strategy performance. Engine or market-data
-health is not inferred from a separate dashboard process.
+Run the engine service with `python -m onyx_quantx --service` and the dashboard
+with `python -m onyx_quantx.dashboard`. The service starts in the persisted
+STOPPED state. The dashboard binds to `127.0.0.1:8765` by default and exposes
+exactly two operational controls: START and STOP. START persists RUNNING; the
+engine resumes after process/server restart and continues independently of the
+browser. STOP persists STOPPED, blocks new entries, and closes paper positions
+at fresh executable bid/ask quotes. If fresh quotes are unavailable, the
+service remains STOPPING and retries rather than fabricating a close.
+
+The dashboard displays paper account state and strategy statistics. Engine
+health is reported by the separate service status persisted in SQLite.
 
 Remote binding is disabled unless `DASHBOARD_HOST` is explicitly configured
 and `DASHBOARD_TOKEN` is at least 32 characters. Remote HTTP requests require
@@ -88,16 +96,20 @@ review on pull requests and CodeQL analysis.
 - There is no automated historical-data downloader or independent
   out-of-sample strategy evidence; backtest utilities require caller-supplied
   historical candles and reproducible callbacks.
-- The paper simulator does not model partial fills, queue priority, market
-  impact, funding, borrow costs or exchange-specific precision/minimums.
+- The paper simulator does not model perpetual contracts, leverage, margin,
+  liquidation, partial fills, queue priority, market impact, funding, borrow
+  costs or exchange-specific precision/minimums.
+- Dynamic perpetual-market discovery, multi-exchange allocation, and
+  exchange-symbol position identity are not implemented.
 - Live credential management, authenticated exchange sessions, a live
   execution gateway, persisted exchange order lifecycle and reconciliation
   are not implemented. Live trading is unavailable and must remain disabled.
-- The dashboard is local-first; remote requests require a bearer token and it
-  is not deployed through GitHub Pages or intended to serve production account
-  details publicly.
-- The VPS deployment is documented as an operator-approved manual procedure;
-  this repository does not contain VPS credentials or deploy automatically.
+- The dashboard is local-first; remote requests require a bearer token,
+  same-origin control requests, and should be exposed only through an SSH
+  tunnel or trusted TLS reverse proxy.
+- systemd unit examples are provided, but deployment remains a separate,
+  operator-approved manual procedure. No VPS credentials are stored and no
+  deployment workflow is configured.
 
 Paper results are simulations, not investment advice or claims of expected
 performance.

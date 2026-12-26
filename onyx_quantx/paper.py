@@ -82,6 +82,15 @@ class PaperBroker:
                     event TEXT NOT NULL,
                     details TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS operating_state (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    desired_state TEXT NOT NULL
+                        CHECK(desired_state IN ('RUNNING','STOPPED')),
+                    status TEXT NOT NULL
+                        CHECK(status IN ('STARTING','RUNNING','STOPPING','STOPPED','ERROR')),
+                    updated_at REAL NOT NULL
+                );
             """)
 
             # Initialise only once. Never reset an existing account on restart.
@@ -95,6 +104,11 @@ class PaperBroker:
                 starting_cash, datetime.now(timezone.utc).date().isoformat(),
                 time.time()
             ))
+            db.execute("""
+                INSERT OR IGNORE INTO operating_state
+                (id,desired_state,status,updated_at)
+                VALUES (1,'STOPPED','STOPPED',?)
+            """, (time.time(),))
 
     def _db(self):
         db = sqlite3.connect(self.db_path, timeout=15)
@@ -275,9 +289,12 @@ class PaperBroker:
         }
 
     def open_position(self, symbol, side, price, stop_distance,
-                      strategy="ensemble", target_r=2.0):
+                      strategy="ensemble", target_r=2.0,
+                      require_running=False):
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("symbol required")
+        if not isinstance(require_running, bool):
+            raise ValueError("require_running must be boolean")
         if side not in {"buy", "sell"}:
             raise ValueError("side must be buy or sell")
         self._positive(price, "price")
@@ -286,6 +303,15 @@ class PaperBroker:
 
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if require_running:
+                operating = db.execute(
+                    "SELECT desired_state FROM operating_state WHERE id=1"
+                ).fetchone()
+                if operating["desired_state"] != "RUNNING":
+                    return {
+                        "opened": False,
+                        "reason": "new entries disabled by operating state",
+                    }
             account = db.execute(
                 "SELECT * FROM account WHERE id=1"
             ).fetchone()
@@ -531,3 +557,68 @@ class PaperBroker:
                     (limit,)
                 ).fetchall()
             ]
+
+    def operating_state(self):
+        with self._db() as db:
+            row = db.execute(
+                "SELECT desired_state,status,updated_at "
+                "FROM operating_state WHERE id=1"
+            ).fetchone()
+            return dict(row)
+
+    def request_operating_state(self, desired_state):
+        if desired_state not in {"RUNNING", "STOPPED"}:
+            raise ValueError("desired state must be RUNNING or STOPPED")
+
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if desired_state == "RUNNING":
+                status = "STARTING"
+                event = "START_REQUESTED"
+            else:
+                status = (
+                    "STOPPING"
+                    if self._positions(db)
+                    else "STOPPED"
+                )
+                event = "STOP_REQUESTED"
+
+            db.execute("""
+                UPDATE operating_state
+                SET desired_state=?,status=?,updated_at=?
+                WHERE id=1
+            """, (desired_state, status, time.time()))
+            self._event(db, event, {
+                "desired_state": desired_state,
+                "status": status,
+                "open_positions": len(self._positions(db)),
+            })
+
+        return self.operating_state()
+
+    def set_operating_status(self, status):
+        if status not in {"STARTING", "RUNNING", "STOPPING", "STOPPED", "ERROR"}:
+            raise ValueError("invalid operating status")
+
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT desired_state,status,updated_at "
+                "FROM operating_state WHERE id=1"
+            ).fetchone()
+            if row["desired_state"] == "STOPPED" and status in {"STARTING", "RUNNING"}:
+                raise RuntimeError("cannot run while desired state is STOPPED")
+            if row["desired_state"] == "RUNNING" and status in {"STOPPING", "STOPPED"}:
+                raise RuntimeError("cannot stop while desired state is RUNNING")
+            if row["status"] == status:
+                return dict(row)
+            db.execute(
+                "UPDATE operating_state SET status=?,updated_at=? WHERE id=1",
+                (status, time.time())
+            )
+            self._event(db, "ENGINE_STATUS_CHANGED", {
+                "desired_state": row["desired_state"],
+                "status": status,
+            })
+
+        return self.operating_state()

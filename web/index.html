@@ -25,6 +25,9 @@ th{text-align:left;color:var(--muted);font-size:10px;letter-spacing:.1em;font-we
 td,th{padding:11px 8px;border-bottom:1px solid #ffffff12;white-space:nowrap}
 td{color:#e8e0f0}
 .scroll{overflow-x:auto}
+button{border:1px solid var(--line);border-radius:8px;padding:10px 18px;background:#1b1428;color:#f2edf9;font:700 12px Inter,system-ui,sans-serif;letter-spacing:.12em;cursor:pointer}
+button.start{border-color:#34775b;color:var(--green)}button.stop{border-color:#88404c;color:var(--red)}
+button:disabled{opacity:.45;cursor:not-allowed}
 .empty{padding:18px 4px;color:var(--muted);font-size:12px}
 .badge{border:1px solid #4d3867;border-radius:20px;padding:5px 9px;color:var(--green);font-size:10px}
 footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -37,6 +40,10 @@ footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;b
 <header>
  <div><div class="brand">ONYX <b>QUANT-X</b></div><div class="sub">AUTONOMOUS QUANTITATIVE RESEARCH TERMINAL</div></div>
  <div><div class="status">● LOCAL PAPER ACCOUNT</div><div class="sub">LIVE EXECUTION DISABLED</div></div>
+ <div style="display:flex;align-items:center;gap:9px" aria-label="Trading controls">
+  <button class="start" id="startButton" type="button" onclick="control('start')">START</button>
+  <button class="stop" id="stopButton" type="button" onclick="control('stop')">STOP</button>
+ </div>
 </header>
 <main>
  <section class="grid">
@@ -50,7 +57,7 @@ footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;b
   <div class="panel"><div class="label">TRADING ENGINE</div><div class="value" id="engineHealth" style="font-size:17px">—</div></div>
   <div class="panel"><div class="label">MARKET DATA</div><div class="value" id="marketHealth" style="font-size:17px">—</div></div>
   <div class="panel"><div class="label">EXCHANGE STATUS</div><div class="value" id="exchangeHealth" style="font-size:17px">—</div></div>
-  <div class="panel"><div class="label">ACCOUNT MODE</div><div class="value green" style="font-size:17px">PAPER ONLY</div></div>
+  <div class="panel"><div class="label">OPERATING STATE</div><div class="value green" id="operatingState" style="font-size:17px">STOPPED</div></div>
  </section>
 
  <section class="grid">
@@ -125,6 +132,10 @@ function render(s){
  $("engineHealth").textContent=safe(health.engine||"not_observed").toUpperCase();
  $("marketHealth").textContent=safe(health.market_data||"not_observed").toUpperCase();
  $("exchangeHealth").textContent=safe(health.exchange||"not_observed").toUpperCase();
+ const operating=s.operating_state||{desired_state:"STOPPED",status:"STOPPED"};
+ $("operatingState").textContent=safe(operating.status).toUpperCase();
+ $("startButton").disabled=operating.status!=="STOPPED";
+ $("stopButton").disabled=operating.desired_state==="STOPPED";
 
  const positions=a.open_positions||[];
  $("positions").innerHTML=positions.length?positions.map(p=>`<tr>
@@ -158,6 +169,23 @@ function render(s){
  <div class="label">${safe(typeof e.details==="string"?e.details:JSON.stringify(e.details||{}))}</div>
  </div>`).join(""):'No recent events';
  $("updated").textContent="Last database refresh: "+new Date().toLocaleTimeString()+" · Auto refresh: 5 seconds";
+}
+async function control(action){
+ $("startButton").disabled=true;
+ $("stopButton").disabled=true;
+ try{
+  const r=await fetch("/api/control",{
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({action})
+  });
+  const result=await r.json();
+  if(!r.ok)throw new Error(result.error||"HTTP "+r.status);
+  await refresh();
+ }catch(e){
+  $("updated").textContent="Control request failed: "+e.message;
+  await refresh();
+ }
 }
 async function refresh(){
  try{

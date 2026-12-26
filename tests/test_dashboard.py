@@ -1,7 +1,15 @@
+import json
+import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from unittest.mock import patch
 
+from onyx_quantx import dashboard
 from onyx_quantx.dashboard import DashboardHandler, validate_binding
+from onyx_quantx.paper import PaperBroker
 
 
 class DashboardSecurityTests(unittest.TestCase):
@@ -28,6 +36,53 @@ class DashboardSecurityTests(unittest.TestCase):
         self.assertFalse(handler._authorized())
         handler.headers = {}
         self.assertFalse(handler._authorized())
+
+    def test_start_stop_controls_persist_state_and_reject_cross_origin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broker = PaperBroker(db_path=f"{tmp}/paper.db")
+            with patch.object(dashboard, "broker", broker):
+                server = dashboard.create_server("127.0.0.1", 0)
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                base = f"http://127.0.0.1:{server.server_address[1]}"
+                try:
+                    for action, expected in (
+                        ("start", "RUNNING"),
+                        ("stop", "STOPPED"),
+                    ):
+                        request = Request(
+                            base + "/api/control",
+                            data=json.dumps({"action": action}).encode(),
+                            headers={
+                                "Content-Type": "application/json",
+                                "Origin": base,
+                            },
+                            method="POST",
+                        )
+                        with urlopen(request) as response:
+                            payload = json.loads(response.read())
+                            self.assertEqual(response.status, 202)
+                        self.assertEqual(
+                            payload["operating_state"]["desired_state"],
+                            expected,
+                        )
+
+                    request = Request(
+                        base + "/api/control",
+                        data=b'{"action":"start"}',
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": "https://attacker.example",
+                        },
+                        method="POST",
+                    )
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(request)
+                    self.assertEqual(error.exception.code, 403)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=2)
 
 
 if __name__ == "__main__":

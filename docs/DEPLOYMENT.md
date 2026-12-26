@@ -3,6 +3,35 @@
 This is a manual, operator-approved procedure. No deployment was performed as
 part of this change, and this repository does not store VPS credentials.
 
+## Installing the paper services
+
+The sample systemd units run the engine and dashboard as the unprivileged
+`onyx` user, use `/var/lib/onyx-quantx/onyx.db`, and restart after process
+failure or server reboot. They do not deploy code or enable live trading.
+
+1. Install a reviewed release under `/opt/onyx-quantx`; create the `onyx`
+   system user and an isolated virtual environment; install the pinned project
+   requirements and run the test suite.
+2. Create `/etc/onyx-quantx/engine.env` owned by root with mode `0600`.
+   Configure `TRADING_MODE=paper`, the intended paper symbols, scan interval,
+   and a random `DASHBOARD_TOKEN` of at least 32 characters if remote binding
+   is required. Do not place exchange credentials in this file; this release
+   has no credential or private trading API support.
+3. Copy `deploy/systemd/onyx-quantx-engine.service` and
+   `deploy/systemd/onyx-quantx-dashboard.service` to
+   `/etc/systemd/system/`, then reload systemd and enable/start both units.
+4. Keep `DASHBOARD_HOST=127.0.0.1` and access the dashboard through an SSH
+   tunnel where practical. Confirm the engine reports STOPPED after startup;
+   use the dashboard START control only for paper operation.
+5. Verify that STOP reaches STOPPED after paper positions close. During a
+   market-data outage, STOP remains STOPPING until a fresh executable quote
+   permits the deterministic paper close. The service remains active to finish
+   shutdown and does not interpret dashboard disconnection as STOP.
+
+The units are examples, not a production deployment authorization. Review
+paths, ownership, environment, firewall, TLS, backups and rollback procedures
+for the target host before installation.
+
 ## Preconditions
 
 1. Review and merge the desired change through the repository's normal
