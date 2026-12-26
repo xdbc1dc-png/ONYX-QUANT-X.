@@ -24,6 +24,50 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(first["client_order_id"], "onyx-1")
         self.assertEqual(dict(duplicate), dict(first))
 
+    def test_engine_restart_disarms_running_state_without_clearing_halt(self):
+        self.store.record_engine_health(
+            "READY", exchange="PRODUCTION", market_data="HEALTHY",
+            reconciled=True,
+        )
+        self.store.request_operating_state("RUNNING")
+        self.store.stop_on_engine_start()
+        state = self.store.operating_state()
+        self.assertEqual(state["desired_state"], "STOPPED")
+        self.assertEqual(state["status"], "STOPPING")
+        self.store.set_emergency_halt(True, "test halt")
+        self.store.stop_on_engine_start()
+        state = self.store.operating_state()
+        self.assertEqual(state["status"], "HALTED")
+        self.assertEqual(state["emergency_halt"], 1)
+
+    def test_live_start_requires_fresh_ready_reconciliation(self):
+        with self.assertRaisesRegex(RuntimeError, "readiness is not verified"):
+            self.store.request_operating_state("RUNNING")
+        self.store.record_engine_health(
+            "READY",
+            exchange="DEMO_VST",
+            market_data="HEALTHY",
+            reconciled=True,
+        )
+        state = self.store.request_operating_state("RUNNING")
+        self.assertEqual(state["desired_state"], "RUNNING")
+
+    def test_live_start_rejects_stale_ready_reconciliation(self):
+        self.store.record_engine_health(
+            "READY",
+            exchange="PRODUCTION",
+            market_data="HEALTHY",
+            reconciled=True,
+        )
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE live_engine_health SET last_reconciliation=?,heartbeat=? "
+                "WHERE singleton=1",
+                (0, 0),
+            )
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            self.store.request_operating_state("RUNNING")
+
     def test_order_state_transition_is_persisted(self):
         self.store.create_order(
             "onyx-2", "ETH/USDT:USDT", "sell", "limit", "0.1", "3000"
@@ -67,6 +111,64 @@ class ExchangeStateStoreTests(unittest.TestCase):
             {item["protection_type"] for item in snapshot["protections"]},
             {"STOP_LOSS", "TAKE_PROFIT"},
         )
+
+    def test_exchange_reconciliation_invalidates_previously_verified_protection(self):
+        self.store.save_protection_order(
+            "sl-1", "STOP_LOSS", "BTC-USDT", "SELL", "0.001", "95000",
+            status="NEW", verified=True,
+        )
+        self.store.invalidate_protection_orders()
+        protection = self.store.live_snapshot()["protections"][0]
+        self.assertEqual(protection["status"], "UNKNOWN")
+        self.assertEqual(protection["verified"], 0)
+
+    def test_performance_snapshot_persists_equity_fees_funding_and_pnl(self):
+        self.store.save_account_snapshot({
+            "asset": "USDT",
+            "balance": "100",
+            "equity": "103",
+            "availableMargin": "90",
+            "usedMargin": "13",
+            "frozenMargin": "0",
+            "unrealizedProfit": "3",
+            "realizedProfit": "0",
+        })
+        self.store.record_performance_snapshot(
+            equity="103",
+            available_margin="90",
+            realised_pnl="0",
+            unrealised_pnl="3",
+            fees="0.1",
+            funding="-0.05",
+            gross_exposure="20",
+        )
+        performance = self.store.live_snapshot()["performance"]
+        self.assertEqual(len(performance), 1)
+        self.assertEqual(performance[0]["equity"], "103")
+        self.assertEqual(performance[0]["fees"], "0.1")
+        self.assertEqual(performance[0]["funding"], "-0.05")
+
+    def test_fill_history_is_persisted_deduplicated_and_decimal_text(self):
+        fill = {
+            "tradeId": "fill-1",
+            "orderId": "order-1",
+            "clientOrderId": "onyx-1",
+            "symbol": "BTC-USDT",
+            "side": "BUY",
+            "quantity": "0.001",
+            "price": "100.25",
+            "commission": "0.0001",
+            "commissionAsset": "USDT",
+            "realizedPnl": "0",
+            "time": 1_700_000_000_000,
+        }
+        inserted = self.store.record_fill_history([fill])
+        duplicate = self.store.record_fill_history([fill])
+        snapshot = self.store.live_snapshot()
+        self.assertEqual(inserted, 1)
+        self.assertEqual(duplicate, 0)
+        self.assertEqual(len(snapshot["executions"]), 1)
+        self.assertEqual(snapshot["executions"][0]["symbol"], "BTC-USDT")
 
     def test_invalid_state_is_rejected(self):
         self.store.create_order(
@@ -152,6 +254,10 @@ class ExchangeStateStoreTests(unittest.TestCase):
     def test_running_state_persists_and_emergency_halt_blocks_restart(self):
         self.assertEqual(
             self.store.operating_state()["desired_state"], "STOPPED"
+        )
+        self.store.record_engine_health(
+            "READY", exchange="PRODUCTION", market_data="HEALTHY",
+            reconciled=True,
         )
         self.store.request_operating_state("RUNNING")
         self.assertEqual(

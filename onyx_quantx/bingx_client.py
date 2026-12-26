@@ -26,6 +26,28 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _LOG = logging.getLogger(__name__)
 
 
+def redact_credentials(value, *credentials):
+    """Remove credential fields and values from untrusted exchange data."""
+    secrets = tuple(secret for secret in credentials if isinstance(secret, str) and secret)
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "[REDACTED]")
+        return value
+    if isinstance(value, list):
+        return [redact_credentials(item, *secrets) for item in value]
+    if isinstance(value, dict):
+        clean = {}
+        for key, item in value.items():
+            normalized = str(key).replace("_", "").replace("-", "").lower()
+            clean_key = redact_credentials(str(key), *secrets)
+            if normalized in {"apikey", "apisecret", "bingxapikey", "bingxapisecret"}:
+                clean[clean_key] = "[REDACTED]"
+            else:
+                clean[clean_key] = redact_credentials(item, *secrets)
+        return clean
+    return value
+
+
 class BingXError(RuntimeError):
     """Base exception for BingX HTTP and business errors."""
 
@@ -78,6 +100,8 @@ class BingXClient:
         if configured_url not in {PRODUCTION_BASE_URL, VST_BASE_URL}:
             raise ValueError("BINGX_BASE_URL must be an official BingX REST URL")
         demo_mode = os.getenv("BINGX_DEMO_MODE", "false").strip().lower()
+        if demo_mode not in {"true", "false"}:
+            raise ValueError("BINGX_DEMO_MODE must be true or false")
         if configured_url == VST_BASE_URL and demo_mode != "true":
             raise ValueError("VST endpoint requires explicit BINGX_DEMO_MODE=true")
         if configured_url == PRODUCTION_BASE_URL and demo_mode == "true":
@@ -178,21 +202,20 @@ class BingXClient:
             raise BingXAPIError("BingX returned an empty response", status=status)
         try:
             payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError):
             raise BingXAPIError(
                 "BingX returned invalid JSON",
                 status=status,
                 retry_after=BingXClient._retry_after(headers),
-            ) from exc
+            ) from None
         if not isinstance(payload, dict):
             raise BingXAPIError("BingX response must be a JSON object", status=status)
         if not 200 <= status < 300:
             code = payload.get("code")
-            message = payload.get("msg", f"HTTP {status}")
             raise BingXAPIError(
-                str(message),
+                "BingX request failed",
                 status=status,
-                code=code,
+                code=code if isinstance(code, int) and not isinstance(code, bool) else None,
                 retry_after=BingXClient._retry_after(headers),
             )
         if "code" not in payload:
@@ -204,9 +227,9 @@ class BingXClient:
         code = payload["code"]
         if isinstance(code, bool) or str(code) != "0":
             raise BingXAPIError(
-                str(payload.get("msg", "BingX business request failed")),
+                "BingX business request failed",
                 status=status,
-                code=code,
+                code=code if isinstance(code, int) and not isinstance(code, bool) else None,
                 retry_after=BingXClient._retry_after(headers),
             )
         return payload
@@ -225,10 +248,13 @@ class BingXClient:
                     allow_unenveloped=allow_unenveloped,
                     allow_empty=allow_empty,
                 )
-            except BingXAPIError:
-                if not 200 <= exc.code < 300:
-                    raise
-                raise
+            except BingXAPIError as api_error:
+                raise BingXAPIError(
+                    "BingX request failed",
+                    status=api_error.status,
+                    code=api_error.code,
+                    retry_after=api_error.retry_after,
+                ) from None
         with response:
             status = response.status
             headers = response.headers
@@ -299,7 +325,7 @@ class BingXClient:
                     path,
                     max(0, int((self._clock() - started) * 1000)),
                 )
-                return payload
+                return redact_credentials(payload, self.api_key, self.api_secret)
             except BingXAPIError as exc:
                 if method != "GET" and (
                     exc.status is None
@@ -308,7 +334,7 @@ class BingXClient:
                 ):
                     raise BingXOutcomeUnknown(
                         "BingX write outcome is unknown; reconcile before retrying"
-                    ) from exc
+                    ) from None
                 if not retry_safe or attempt == attempts - 1:
                     _LOG.warning(
                         "bingx_request method=%s path=%s status=error "
@@ -327,7 +353,7 @@ class BingXClient:
                 if delay > 30:
                     raise
                 self._sleep(delay)
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            except (urllib.error.URLError, TimeoutError, OSError):
                 if retry_safe and attempt < attempts - 1:
                     self._sleep(self._jitter(0.2, min(2.0, 0.2 * (2**attempt))))
                     continue
@@ -339,8 +365,8 @@ class BingXClient:
                 if method != "GET":
                     raise BingXOutcomeUnknown(
                         "BingX write outcome is unknown; reconcile before retrying"
-                    ) from exc
-                raise BingXError("BingX read request failed") from exc
+                    ) from None
+                raise BingXError("BingX read request failed") from None
         raise BingXError("BingX request retry limit exhausted")
 
     def sync_time(self):

@@ -1,6 +1,7 @@
 """BingX USDT perpetual market-data adapter."""
 import math
 import time
+from decimal import Decimal
 
 import ccxt
 
@@ -194,6 +195,7 @@ class Venue:
             "bid": bid,
             "ask": ask,
             "last": last,
+            "quote_volume": Decimal(str(ticker.get("quoteVolume") or 0)),
             "timestamp_ms": ticker_timestamp,
             "age_ms": max(0.0, age),
             "book": book,

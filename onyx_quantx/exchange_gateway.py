@@ -9,6 +9,7 @@ import ccxt
 
 from .bingx_client import (
     PRODUCTION_BASE_URL,
+    VST_BASE_URL,
     BingXAPIError,
     BingXClient,
     BingXOutcomeUnknown,
@@ -37,9 +38,12 @@ class LiveExchangeGateway:
             self._raw_bingx = isinstance(client, BingXClient)
             return
 
-        if os.getenv("BINGX_DEMO_MODE", "false").lower() == "true":
-            raise RuntimeError("BingX production execution refuses demo mode")
-        if os.getenv("BINGX_BASE_URL", PRODUCTION_BASE_URL) != PRODUCTION_BASE_URL:
+        demo_mode = os.getenv("BINGX_DEMO_MODE", "false").strip().lower()
+        base_url = os.getenv("BINGX_BASE_URL", PRODUCTION_BASE_URL)
+        if demo_mode == "true":
+            if base_url != VST_BASE_URL:
+                raise RuntimeError("BingX demo execution requires the VST REST URL")
+        elif base_url != PRODUCTION_BASE_URL:
             raise RuntimeError("BingX production execution requires the production URL")
         if os.getenv("BINGX_API_PASSWORD"):
             raise RuntimeError(
@@ -177,8 +181,7 @@ class LiveExchangeGateway:
                 "type": str(order_type).upper(),
                 "quantity": quantity,
             }
-            if params["type"] in {"MARKET", "LIMIT"}:
-                params["clientOrderId"] = client_order_id
+            params["clientOrderId"] = client_order_id
             if price is not None:
                 params["price"] = price
             if str(order_type).lower() == "limit":

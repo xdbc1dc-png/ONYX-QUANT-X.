@@ -118,11 +118,14 @@ const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"
 function render(s){
  const a=s.account||{}, op=s.operating_state||{desired_state:"STOPPED",status:"STOPPED"};
  const equity=Number(a.equity||a.initial_cash||100), realized=Number(a.realised_pnl||0), unrealized=Number(a.unrealised_pnl||0);
+ const perf=(s.performance||[])[0]||{};
  $("equity").textContent=money(equity);$("totalEquity").textContent=money(equity);$("capitalValue").textContent=money(equity);
- $("realized").textContent=money(realized);$("capitalPnl").textContent="Total P&L: "+money(realized+unrealized);
+ $("realized").textContent=money(realized);
+ $("capitalPnl").textContent="Total P&L: "+money(realized+unrealized)+" • Fees: "+money(perf.fees||0)+" • Funding: "+money(perf.funding||0);
  $("availableCash").textContent=money(a.available_cash??a.cash);$("exposure").textContent=money(a.gross_exposure);
  $("positionCount").textContent=a.position_count??(a.open_positions||[]).length;
- $("drawdown").textContent=num(a.drawdown_pct)+"%";$("dailyLoss").textContent=num(a.daily_loss_pct)+"%";
+ $("drawdown").textContent=num(perf.drawdown_pct)+"%";
+ $("dailyLoss").textContent=money(perf.daily_pnl||0);
  $("modeValue").textContent=safe(s.mode||"PAPER");$("modeText").textContent=(s.mode||"PAPER")+" MODE";
  $("liveMode").textContent="Mode: "+(s.mode||"PAPER");
  const health=s.health||{};

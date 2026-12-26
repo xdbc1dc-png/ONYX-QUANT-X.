@@ -22,6 +22,13 @@ broker = None
 live_state = None
 
 
+def _public_row(row):
+    return {
+        key: value for key, value in row.items()
+        if key not in {"raw_response", "raw_intent", "details"}
+    }
+
+
 def _loopback(host):
     if host.lower() == "localhost":
         return True
@@ -41,7 +48,8 @@ def validate_binding(host, token):
 
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print("[dashboard]", fmt % args)
+        # Do not log request targets, which may contain sensitive query strings.
+        return
 
     def send_data(self, data, content_type, status=200):
         body = data if isinstance(data, bytes) else data.encode()
@@ -82,7 +90,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/state":
             try:
-                if CFG.mode == "LIVE":
+                if CFG.mode in {"LIVE", "DEMO"}:
                     live = live_state.live_snapshot()
                     account = live["account"]
                     if account is None:
@@ -124,17 +132,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         }
                     state = {
                         "account": account_view,
-                        "trades": live["executions"],
-                        "executions": live["executions"],
-                        "open_orders": live["open_orders"],
+                        "trades": [_public_row(row) for row in live["executions"]],
+                        "executions": [_public_row(row) for row in live["executions"]],
+                        "open_orders": [_public_row(row) for row in live["open_orders"]],
                         "income": live["income"],
-                        "positions": live["positions"],
-                        "protections": live["protections"],
-                        "events": live["audit_events"],
+                        "performance": live["performance"],
+                        "positions": [_public_row(row) for row in live["positions"]],
+                        "protections": [_public_row(row) for row in live["protections"]],
+                        "events": [_public_row(row) for row in live["audit_events"]],
                         "operating_state": live_state.operating_state(),
                         "health": live_state.engine_health(),
-                        "mode": "LIVE",
-                        "live_trading_enabled": bool(CFG.live_trading_enabled),
+                        "mode": CFG.mode,
+                        "live_trading_enabled": bool(
+                            CFG.live_trading_enabled
+                            if CFG.mode == "LIVE"
+                            else CFG.demo_trading_enabled
+                            if CFG.mode == "DEMO"
+                            else False
+                        ),
                     }
                 else:
                     state = {
@@ -201,7 +216,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             }.get(action)
             if desired_state is None:
                 raise ValueError("action must be start or stop")
-            if CFG.mode == "LIVE":
+            if CFG.mode in {"LIVE", "DEMO"}:
                 state = live_state.request_operating_state(desired_state)
             else:
                 state = broker.request_operating_state(desired_state)
@@ -212,6 +227,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             body = json.dumps({"error": "operating state unavailable"})
             self.send_data(body, "application/json; charset=utf-8", status=500)
+            return
+        except RuntimeError as exc:
+            body = json.dumps({"error": str(exc)})
+            self.send_data(body, "application/json; charset=utf-8", status=409)
             return
 
         self.send_data(
@@ -226,7 +245,7 @@ def create_server(host=None, port=8765, token=None):
     host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
     token = os.getenv("DASHBOARD_TOKEN") if token is None else token
     validate_binding(host, token)
-    if CFG.mode == "LIVE":
+    if CFG.mode in {"LIVE", "DEMO"}:
         if live_state is None:
             live_state = ExchangeStateStore(str(DB))
     elif broker is None:

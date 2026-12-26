@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .bingx_client import BingXClient
+from .bingx_client import BingXClient, redact_credentials
 from .exchange_state import ExchangeStateStore
 
 MARKET_WS_URL = "wss://open-api-swap.bingx.com/swap-market"
@@ -53,6 +53,9 @@ class BingXStream:
         return payload
 
     def record_event(self, payload):
+        payload = redact_credentials(
+            payload, self.client.api_key, self.client.api_secret
+        )
         if isinstance(payload.get("data"), dict):
             event = payload["data"]
         else:
@@ -82,7 +85,9 @@ class BingXStream:
 
         def private_message(socket, raw):
             del socket
-            payload = self.decode_message(raw)
+            payload = redact_credentials(
+                self.decode_message(raw), self.client.api_key, self.client.api_secret
+            )
             self.record_event(payload)
             if on_private_message:
                 on_private_message(payload)
@@ -109,11 +114,10 @@ class BingXStream:
                 continue
             try:
                 self.renew_listen_key()
-            except Exception as exc:
+            except Exception:
                 print(
                     json.dumps({
                         "status": "LISTEN_KEY_RENEW_FAILED",
-                        "error": str(exc),
                     }),
                     flush=True,
                 )

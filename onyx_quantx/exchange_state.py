@@ -216,6 +216,20 @@ class ExchangeStateStore:
                     raw_response TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS live_performance_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sampled_at REAL NOT NULL,
+                    equity TEXT NOT NULL,
+                    available_margin TEXT NOT NULL,
+                    realised_pnl TEXT NOT NULL,
+                    unrealised_pnl TEXT NOT NULL,
+                    fees TEXT NOT NULL,
+                    funding TEXT NOT NULL,
+                    gross_exposure TEXT NOT NULL,
+                    daily_pnl TEXT NOT NULL,
+                    drawdown_pct TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS live_audit_events (
                     event_id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL,
@@ -301,8 +315,10 @@ class ExchangeStateStore:
                 "(client_order_id,symbol,side,order_type,quantity,price,"
                 "state,created_at,updated_at,raw_response) "
                 "VALUES(?,?,?,?,?,?,'CREATED',?,?,NULL)",
-                (client_order_id, symbol, side, order_type, quantity,
-                 price, now, now),
+                (
+                   client_order_id, symbol, side, order_type, str(quantity),
+                   None if price is None else str(price), now, now,
+                ),
             )
             if intent is not None:
                 db.execute(
@@ -318,10 +334,10 @@ class ExchangeStateStore:
                         intent["position_side"],
                         side,
                         order_type,
-                        quantity,
-                        intent["entry_price"],
-                        intent["stop_price"],
-                        intent["take_profit_price"],
+                        str(quantity),
+                        str(intent["entry_price"]),
+                        str(intent["stop_price"]),
+                        str(intent["take_profit_price"]),
                         now,
                         json.dumps(intent, default=str, sort_keys=True),
                     ),
@@ -582,11 +598,11 @@ class ExchangeStateStore:
                 "SELECT MAX(equity) AS peak FROM live_account_snapshots"
             ).fetchone()
             return {
-                "equity": float(latest["equity"]),
-                "day_start_equity": float(
+                "equity": str(latest["equity"]),
+                "day_start_equity": str(
                     daily["equity"] if daily else latest["equity"]
                 ),
-                "peak_equity": float(peak["peak"]),
+                "peak_equity": str(peak["peak"]),
             }
 
     def record_income(self, entries):
@@ -619,6 +635,58 @@ class ExchangeStateStore:
                 "INSERT OR IGNORE INTO live_income_ledger "
                 "(transaction_id,symbol,category,income_type,amount,asset,"
                 "occurred_at,trade_id,raw_response) VALUES(?,?,?,?,?,?,?,?,?)",
+                normalized,
+            )
+            return db.total_changes - before
+
+    def record_fill_history(self, entries):
+        if not isinstance(entries, list):
+            raise ValueError("fill history must be a list")
+        normalized = []
+        for item in entries:
+            if not isinstance(item, dict):
+                raise ValueError("fill history entry must be an object")
+            fill_id = (
+                item.get("tradeId")
+                or item.get("tradeID")
+                or item.get("id")
+                or item.get("orderId")
+            )
+            if fill_id in (None, ""):
+                raise ValueError("fill history entry is missing its fill ID")
+            symbol = item.get("symbol")
+            side = item.get("side")
+            quantity = item.get("executedQty", item.get("qty", item.get("quantity")))
+            price = item.get("price", item.get("avgPrice"))
+            if not isinstance(symbol, str) or not isinstance(side, str):
+                raise ValueError("fill history entry is missing symbol or side")
+            if quantity in (None, "") or price in (None, ""):
+                raise ValueError("fill history entry is missing quantity or price")
+            occurred_at = item.get(
+                "time", item.get("timestamp", item.get("updateTime", time.time() * 1000))
+            )
+            normalized.append((
+                str(fill_id),
+                str(item.get("clientOrderId", "")),
+                str(item.get("orderId", item.get("orderID", ""))),
+                symbol,
+                str(side).upper(),
+                self._finite(quantity, "fill quantity"),
+                self._finite(price, "fill price"),
+                self._finite(item.get("commission", item.get("fee", 0)), "fill fee"),
+                str(item.get("commissionAsset", item.get("feeAsset", ""))),
+                self._finite(item.get("realizedPnl", item.get("realizedProfit", 0)), "realized PnL"),
+                self._finite(occurred_at, "fill time") / 1000,
+                json.dumps(item, default=str, sort_keys=True),
+            ))
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            before = db.total_changes
+            db.executemany(
+                "INSERT OR IGNORE INTO live_execution_ledger "
+                "(execution_id,client_order_id,exchange_order_id,symbol,side,"
+                "quantity,price,commission,commission_asset,realized_pnl,"
+                "occurred_at,raw_response) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 normalized,
             )
             return db.total_changes - before
@@ -760,6 +828,66 @@ class ExchangeStateStore:
                 ),
             )
 
+    def invalidate_protection_orders(self):
+        with self._db() as db:
+            db.execute(
+                "UPDATE live_protection_orders SET status='UNKNOWN',"
+                "verified=0,updated_at=?",
+                (time.time(),),
+            )
+
+    def record_performance_snapshot(
+        self, equity, available_margin, realised_pnl, unrealised_pnl,
+        fees=0, funding=0, gross_exposure=0,
+    ):
+        values = {
+            "equity": str(equity),
+            "available_margin": str(available_margin),
+            "realised_pnl": str(realised_pnl),
+            "unrealised_pnl": str(unrealised_pnl),
+            "fees": str(fees),
+            "funding": str(funding),
+            "gross_exposure": str(gross_exposure),
+        }
+        now = time.time()
+        day_start = now - (now % 86400)
+        with self._db() as db:
+            first = db.execute(
+                "SELECT equity FROM live_account_snapshots "
+                "WHERE sampled_at>=? ORDER BY sampled_at ASC LIMIT 1",
+                (day_start,),
+            ).fetchone()
+            peak = db.execute(
+                "SELECT MAX(equity) AS peak FROM live_account_snapshots"
+            ).fetchone()
+            equity_number = self._finite(equity, "performance equity")
+            peak_number = float(peak["peak"]) if peak and peak["peak"] is not None else equity_number
+            day_number = (
+                float(first["equity"]) if first else equity_number
+            )
+            drawdown = (
+                max(0.0, (peak_number - equity_number) / peak_number)
+                if peak_number > 0 else 0.0
+            )
+            db.execute(
+                "INSERT INTO live_performance_snapshots "
+                "(sampled_at,equity,available_margin,realised_pnl,"
+                "unrealised_pnl,fees,funding,gross_exposure,daily_pnl,"
+                "drawdown_pct) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    now,
+                    values["equity"],
+                    values["available_margin"],
+                    values["realised_pnl"],
+                    values["unrealised_pnl"],
+                    values["fees"],
+                    values["funding"],
+                    values["gross_exposure"],
+                    str(equity_number - day_number),
+                    str(drawdown),
+                ),
+            )
+
     def record_risk_decision(
         self, decision_id, symbol, allowed, reason, *, equity=None,
         available_margin=None, reserved_margin=None,
@@ -794,7 +922,8 @@ class ExchangeStateStore:
                 "(signal_id,symbol,strategy,side,score,stop_distance,details,"
                 "occurred_at) VALUES(?,?,?,?,?,?,?,?)",
                 (
-                    signal_id, symbol, strategy, side, score,
+                    signal_id,                     symbol, strategy, side,
+                    None if score is None else str(score),
                     None if stop_distance is None else str(stop_distance),
                     json.dumps(details or {}, default=str, sort_keys=True),
                     time.time(),
@@ -825,6 +954,26 @@ class ExchangeStateStore:
             ).fetchone()
             if control["emergency_halt"] and desired_state == "RUNNING":
                 raise RuntimeError("persistent emergency halt is active")
+            if desired_state == "RUNNING":
+                health = db.execute(
+                    "SELECT status,last_reconciliation,heartbeat "
+                    "FROM live_engine_health WHERE singleton=1"
+                ).fetchone()
+                if health is None or health["status"] != "READY":
+                    raise RuntimeError(
+                        "START refused: exchange readiness is not verified"
+                    )
+                reconciled_at = health["last_reconciliation"]
+                heartbeat = health["heartbeat"]
+                now = time.time()
+                if (
+                    reconciled_at is None
+                    or now - float(reconciled_at) > 30
+                    or now - float(heartbeat) > 30
+                ):
+                    raise RuntimeError(
+                        "START refused: reconciliation or engine heartbeat is stale"
+                    )
             status = "STARTING" if desired_state == "RUNNING" else "STOPPING"
             db.execute(
                 "UPDATE live_operating_control SET desired_state=?,status=?,"
@@ -834,6 +983,18 @@ class ExchangeStateStore:
             return dict(db.execute(
                 "SELECT * FROM live_operating_control WHERE singleton=1"
             ).fetchone())
+
+    def stop_on_engine_start(self):
+        """Require a new START after restart without clearing an emergency halt."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE live_operating_control SET desired_state='STOPPED',"
+                "status=CASE WHEN emergency_halt=1 THEN 'HALTED' "
+                "WHEN desired_state='RUNNING' THEN 'STOPPING' "
+                "ELSE status END, updated_at=? WHERE singleton=1",
+                (time.time(),),
+            )
 
     def operating_state(self):
         with self._db() as db:
@@ -934,6 +1095,18 @@ class ExchangeStateStore:
                 "SELECT * FROM live_audit_events "
                 "ORDER BY occurred_at DESC LIMIT 100"
             ).fetchall()
+            risk_decisions = db.execute(
+                "SELECT * FROM live_risk_decisions "
+                "ORDER BY occurred_at DESC LIMIT 100"
+            ).fetchall()
+            strategy_signals = db.execute(
+                "SELECT * FROM live_strategy_signals "
+                "ORDER BY occurred_at DESC LIMIT 100"
+            ).fetchall()
+            performance = db.execute(
+                "SELECT * FROM live_performance_snapshots "
+                "ORDER BY sampled_at DESC LIMIT 100"
+            ).fetchall()
             return {
                 "account": dict(account) if account else None,
                 "positions": [dict(row) for row in positions],
@@ -943,4 +1116,7 @@ class ExchangeStateStore:
                 "executions": [dict(row) for row in executions],
                 "protections": [dict(row) for row in protections],
                 "audit_events": [dict(row) for row in audits],
+                "risk_decisions": [dict(row) for row in risk_decisions],
+                "strategy_signals": [dict(row) for row in strategy_signals],
+                "performance": [dict(row) for row in performance],
             }
