@@ -5,12 +5,12 @@ import pandas as pd
 
 from .backtest import backtest
 from .config import CFG
-from .engine import PaperTradingEngine
+from .engine import LiveTradingEngine, PaperTradingEngine
 from .strategies import momentum
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ONYX QUANT-X paper trading engine")
+    parser = argparse.ArgumentParser(description="ONYX QUANT-X trading engine")
     parser.add_argument("--venue", choices=["bingx"], default="bingx")
     parser.add_argument("--symbols", default=",".join(CFG.symbols))
     parser.add_argument("--once", action="store_true", help="Run one scan and exit")
@@ -30,7 +30,10 @@ def main():
         return
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    engine = PaperTradingEngine(args.venue, symbols)
+    if CFG.mode == "LIVE":
+        engine = LiveTradingEngine(args.venue, symbols)
+    else:
+        engine = PaperTradingEngine(args.venue, symbols)
 
     if args.once:
         print(json.dumps(engine.run_once(), indent=2, default=str))

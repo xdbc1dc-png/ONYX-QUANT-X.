@@ -3,6 +3,7 @@ import unittest
 from onyx_quantx.risk import (
     FuturesRiskLimits,
     RiskLimits,
+    size_futures_order,
     size_position,
     validate_futures_order,
 )
@@ -161,6 +162,42 @@ class AllocatorTests(unittest.TestCase):
         )
         self.assertFalse(result["allowed"])
         self.assertEqual(result["reason"], "drawdown kill switch active")
+
+    def test_futures_sizing_uses_equity_stop_precision_and_portfolio_caps(self):
+        result = size_futures_order(
+            equity=100,
+            available_margin=100,
+            reserved_margin=0,
+            price=10_000,
+            stop_distance=100,
+            leverage=5,
+            current_exposure=20,
+            quantity_step=0.001,
+            minimum_quantity=0.001,
+            minimum_notional=5,
+        )
+        self.assertTrue(result["allowed"])
+        self.assertAlmostEqual(result["notional"], 10.0)
+        self.assertAlmostEqual(result["quantity"], 0.001)
+        self.assertAlmostEqual(result["required_margin"], 2.0)
+
+        exhausted = size_futures_order(
+            equity=100,
+            available_margin=100,
+            reserved_margin=0,
+            price=10_000,
+            stop_distance=100,
+            leverage=5,
+            current_exposure=29.6,
+            quantity_step=0.001,
+            minimum_quantity=0.001,
+            minimum_notional=5,
+        )
+        self.assertFalse(exhausted["allowed"])
+        self.assertEqual(
+            exhausted["reason"],
+            "below exchange minimum notional or available capital",
+        )
 
 
 if __name__ == "__main__":

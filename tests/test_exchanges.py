@@ -188,8 +188,11 @@ class LiveExchangeGatewayTests(unittest.TestCase):
             LiveExchangeGateway(enabled=False)
 
     def test_network_timeout_returns_unknown_instead_of_retrying_submission(self):
+        calls = []
+
         class Client:
             def create_order(self, *args, **kwargs):
+                calls.append(1)
                 raise ccxt.RequestTimeout("timeout")
 
         gateway = LiveExchangeGateway(enabled=True, client=Client())
@@ -200,6 +203,24 @@ class LiveExchangeGatewayTests(unittest.TestCase):
         self.assertEqual(result["state"], "UNKNOWN")
         self.assertTrue(result["ambiguous"])
         self.assertEqual(result["clientOrderId"], "known-client-id")
+        self.assertEqual(len(calls), 1)
+
+    def test_safe_balance_read_retries_transient_network_error(self):
+        calls = []
+
+        class Client:
+            def fetch_balance(self):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise ccxt.NetworkError("temporary failure")
+                return {"USDT": {"free": 50}}
+
+        gateway = LiveExchangeGateway(enabled=True, client=Client())
+        with patch("onyx_quantx.exchange_gateway.time.sleep"):
+            self.assertEqual(
+                gateway.fetch_balance(), {"USDT": {"free": 50}}
+            )
+        self.assertEqual(len(calls), 2)
 
     def test_partial_fill_is_classified_by_fill_quantity(self):
         class Client:

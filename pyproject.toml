@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "onyx-quantx"
-version = "0.5.1"
-description = "Paper-only quantitative crypto market research and backtesting"
+version = "0.6.0"
+description = "Production-capable BingX USDT perpetual autonomous trading platform"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
