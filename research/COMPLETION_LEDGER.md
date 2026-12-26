@@ -1,57 +1,74 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-final-completion-ledger`
-**Head:** `83b6499`
-**PR:** #19
+**Branch:** `copilot/onyx-final-ledger-update`
+**PR:** #20
+**Starting head:** `4eef7f48a652291137d746aa448cc1b12d6df6da`
 **Updated:** 2026-12-26
 
-## Completed
+## Preserved implementation
 
-- Persistent credentials and demo/production environment separation.
-- Explicit DEMO/VST mode with separate activation flag.
-- Live position monitor with account, PnL and protection verification.
-- START refuses persistence unless exchange reconciliation and engine heartbeat are fresh and READY.
-- Deployment migration and dashboard healthcheck entrypoints.
-- Persistent live performance snapshots for equity, PnL, fees, funding and drawdown.
-- Verified protection resizing and replacement for partial-fill quantity changes.
-- Dashboard displays live performance, PnL, fees and funding from persisted snapshots.
-- VST demo acceptance runner and machine-readable redacted report output.
-- Reproducible install, upgrade and rollback release scripts.
-- Persistent START/STOP controls and restart disarming.
-- Live market, account, position and open-order reconciliation.
-- Partial-fill terminal-state reconciliation and protection quantity readback.
-- Central futures sizing and pre-trade risk gate.
-- Strategy and risk decision persistence.
-- Fill history and funding/income persistence.
-- Deterministic exchange-simulator integration tests.
-- Ubuntu deployment files and fail-closed STOP behavior.
+- PAPER/DEMO/LIVE configuration separation and source-level live/demo entry guards.
+- Central risk checks, dynamic account-equity sizing, long/short execution path,
+  fill reconciliation, exchange protection lifecycle, and persistent STOP controls.
+- Dashboard status/performance data and restart disarming.
+- Release install, upgrade, rollback, migration, health-check, and backup scripts.
+- Existing test coverage and CI workflow.
 
-## Remaining implementation
+## Demo acceptance runner strengthened in this change
 
-- LIVE_ENTRY_VERIFIED external approval remains blocked.
-- Real BingX demo lifecycle evidence.
-- Production account authentication and VPS deployment.
-- Hosted CI approval and green required checks.
-- VPS deployment and restore verification.
+- Read-only remains the default. Execute mode requires the official VST host,
+  `BINGX_DEMO_MODE=true`, `DEMO_TRADING_ENABLED=true`, and
+  `LIVE_TRADING_ENABLED=false`.
+- Requires known contract quantity/price precision, dual-side mode, a flat
+  selected symbol, explicit quantity, exchange minimums, and enough current VST
+  equity/margin. It reads BingX contract specs, trading rules, and leverage
+  capacity before order writes. Per-order notional is capped at 10% of current
+  VST equity. Exchange request and position-accounting fields follow BingX's
+  published API reference; VST's shared production permissions are documented.
+- Runs long and short sequentially, verifies exchange fills, sizes protection
+  to confirmed position quantity, verifies active protection readback, closes
+  only positions it opened, and cancels only its own protection orders.
+- Does not invent partial fills. Reports the lifecycle as partial when an
+  exchange or deployed-service step is not actually observed.
+- The local restart-state check is isolated and is not represented as a real
+  process restart or exchange acceptance.
+- The release installer no longer uses destructive `rsync --delete`; migrations
+  run as the service account. It installs/enables both systemd units without
+  starting them. Upgrades verify a database backup, database integrity
+  before/after migration, and both systemd service states.
 
 ## Latest local validation
 
-- 161 tests passed with unittest and pytest.
+- 167 unittest tests passed, including 19 subtests.
+- 167 pytest tests passed, including 19 subtests.
 - Ruff passed.
-- mypy passed.
+- Mypy passed.
 - Bandit passed.
-- compileall passed.
-- pip-audit found no known vulnerabilities.
+- Compileall and shell syntax checks passed.
+- pip-audit reported no known vulnerabilities.
 - Wheel build passed.
+- Runner lifecycle is covered by deterministic mocked-exchange tests; these are
+  not BingX evidence.
+- Deployment script behavior is still not exercised on an Ubuntu VPS.
 
-## External blockers
+## Still not accepted / external blockers
 
-- No BingX credentials or owner exchange permission.
-- No real demo order was submitted.
-- Hosted GitHub Actions run is `action_required`.
+- No BingX VST credentials or account permission were available; no real demo
+  authentication, fill, protection, fee, or PnL evidence was obtained.
+- Deployed-engine STOP, fresh START, and real process-restart recovery have not
+  been exercised by the standalone runner.
+- Production account authentication, VPS deployment, database preservation,
+  restore, rollback, and service health remain unverified.
+- GitHub Actions run `51914140893` is `action_required` with zero jobs. Approval
+  or repository Actions settings access is required; the session previously
+  received permission-denied responses and must not bypass repository policy.
+- `LIVE_ENTRY_VERIFIED` and `DEMO_ENTRY_VERIFIED` remain false. Production
+  activation remains disabled.
 
-## Exact next task
+## Continuation
 
-Execute the owner-side BingX VST acceptance runner with demo credentials,
-then verify the VPS install/upgrade/rollback run. Hosted Actions approval and
-real demo credentials remain external blockers.
+PR #20 remains open as a draft against `main`. Run the owner-controlled VST
+runner only with demo credentials and a dedicated flat demo symbol/account.
+Then verify engine STOP/restart/START and deployment on the target Ubuntu host.
+Do not mark the project accepted or enable live entries until those external
+checks and hosted CI are complete.

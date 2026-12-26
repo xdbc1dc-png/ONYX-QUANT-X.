@@ -7,10 +7,11 @@ each engine restart. The implementation is not certified for production.
 The read-only demo preflight uses the BingX VST host; the live engine does not
 support autonomous demo trading.
 
-**Live entries are blocked in this revision.** The risk gate, order protection
-and recovery path are not yet integrated and demo-verified. A START request in
-LIVE mode triggers a persistent halt instead of submitting an entry. This does
-not manage or close existing positions; inspect those on BingX.
+**Live entries are blocked in this revision.** The central risk gate, order
+protection and recovery paths are implemented but have not completed external
+demo verification. A START request in LIVE mode fails closed rather than
+submitting an entry. This does not manage or close existing positions; inspect
+those on BingX.
 
 ## Live safety
 
@@ -56,7 +57,18 @@ python -m onyx_quantx.bingx_acceptance \
 ```
 
 `--execute` is accepted only with VST demo mode, demo credentials and
-`LIVE_TRADING_ENABLED=false`. The runner never targets the production host.
+`DEMO_TRADING_ENABLED=true` and `LIVE_TRADING_ENABLED=false`. It requires
+known contract precision, dual-side mode, a flat selected symbol, at least
+USD 5 notional, and caps each order at 10% of current VST equity. It executes
+long and short sequentially, reconciles actual fills, verifies exchange-side
+protection, and closes only positions and protection orders created by that
+run. It never targets the production host.
+
+The report does not claim that a partial fill occurred if the exchange filled
+the full quantity. Engine STOP and fresh START require a deployed engine and
+remain blocked by this standalone runner. A local isolated-store restart check
+is not evidence of exchange or service recovery. Consequently the runner cannot
+produce full acceptance by itself.
 
 ## Setup
 

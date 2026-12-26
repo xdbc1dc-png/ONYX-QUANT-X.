@@ -13,7 +13,7 @@ For example, from a trusted source checkout:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git python3 python3-venv python3-pip sqlite3
+sudo apt-get install -y git rsync curl python3 python3-venv python3-pip sqlite3
 sudo useradd --system --home /opt/onyx-quantx --shell /usr/sbin/nologin onyx
 sudo install -d -o onyx -g onyx -m 750 /opt/onyx-quantx /var/lib/onyx-quantx
 # Copy the reviewed release into /opt/onyx-quantx first.
@@ -104,8 +104,12 @@ an SSH tunnel or an authenticated HTTPS reverse proxy.
 
 ## Demo acceptance runner
 
-The runner is read-only unless `--execute` is supplied. It refuses production
-configuration, missing credentials and missing demo quantity.
+The runner is read-only unless `--execute` is supplied. Execute mode additionally
+requires `DEMO_TRADING_ENABLED=true`, VST credentials, and an explicit quantity.
+It refuses production configuration, unknown contract precision, a non-dual-side
+account, and a selected symbol with pre-existing positions or open orders. Each
+order is capped at 10% of current VST equity and must meet the USD 5 and exchange
+minimum-notional/quantity rules.
 
 ```bash
 export BINGX_DEMO_MODE=true
@@ -121,9 +125,29 @@ python -m onyx_quantx.bingx_acceptance \
   --output /tmp/onyx-demo-acceptance.json
 ```
 
-The report contains redacted status evidence only. Keep the report owner-side;
-do not upload credentials or raw exchange payloads. Process restart and fresh
-START remain separate engine actions and are not claimed by the runner.
+Execute mode runs long and short sequentially, reconciles actual fills, sizes
+conditional protection from the confirmed position quantity, reads active
+protection back from BingX, closes only the positions it opened, and reconciles
+its own protection cleanup. It will not cancel unrelated orders or close
+pre-existing positions. Partial fills are reported only if actually observed;
+the runner does not pretend it can force an exchange partial fill.
+
+The JSON report records status, timestamps, order identifiers and selected
+account evidence, but never credentials or raw exchange payloads. Keep it
+owner-side. A standalone runner cannot safely operate the deployed service's
+STOP/START controls, so those steps remain blocked. Its isolated local state
+store restart check does not verify an actual process restart. Full demo
+acceptance therefore still requires the deployed engine lifecycle, real VST
+credentials, and exchange activity; do not report this runner alone as complete.
+
+The runner follows BingX's published [USDT-M trade API
+reference](https://github.com/BingX-API/api-ai-skills/blob/main/skills/swap-trade/api-reference.md)
+and [market API
+reference](https://github.com/BingX-API/api-ai-skills/blob/main/skills/swap-market/api-reference.md),
+including contract precision, trading rules, leverage capacity, order status,
+and V2 position-history accounting. BingX VST uses the same API keys and
+permissions as production; use a dedicated sub-account key and IP whitelist,
+and never grant withdrawal permissions.
 
 ## Release installation, upgrade and rollback
 
@@ -136,7 +160,18 @@ sudo deploy/upgrade-release.sh <tag-or-commit> <owner-repository-url>
 sudo deploy/rollback-release.sh <previous-tag-or-commit> <owner-repository-url>
 ```
 
-These scripts do not write API credentials or change `TRADING_MODE`,
+The installer synchronizes tagged source without deleting untracked application
+data, keeps `.venv` and `data`, and runs additive state initialization as the
+`onyx` service user. It installs and enables both systemd units without starting
+the services. Upgrade verifies a SQLite backup and integrity before
+installation, verifies integrity again after migration, then checks both
+services are active; the dashboard's systemd `ExecStartPost` healthcheck must
+also succeed.
+
+Rollback restores the prior application source only and intentionally leaves
+the database at its current schema. The verified pre-upgrade database backup
+must be restored separately only after assessing schema compatibility. These
+scripts do not write API credentials or change `TRADING_MODE`,
 `LIVE_TRADING_ENABLED` or `DEMO_TRADING_ENABLED`.
 
 ## Backup, restore and rollback
