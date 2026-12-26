@@ -3,203 +3,171 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ONYX QUANT-X | Dashboard</title>
+<title>ONYX QUANT-X</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23130d25'/%3E%3Cpath d='M10 32c8-20 36-20 44 0-8 20-36 20-44 0Z' fill='none' stroke='%23d7a7ff' stroke-width='5'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#080710;--panel:#120e1d;--line:#382650;--purple:#b477ff;--gold:#dfbd70;--muted:#91899e;--green:#65e6ad;--red:#ff7188}
+:root{--void:#090511;--panel:#130d25ee;--line:#3d275d;--violet:#9c46ff;--gold:#ffc65b;--cyan:#65cfff;--green:#62efa3;--red:#ff6685;--muted:#aaa0bd}
 *{box-sizing:border-box}
-body{margin:0;background:radial-gradient(ellipse at 50% 0%,#26143c,#090711 55%,#050509);color:#f2edf9;font:14px Inter,system-ui,sans-serif}
-header{padding:19px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.brand{font-weight:900;font-size:20px;letter-spacing:.12em}.brand b{color:var(--gold)}
-.sub{font-size:10px;color:var(--muted);letter-spacing:.2em;margin-top:5px}
-.status{color:var(--green);font-size:11px;letter-spacing:.12em}
-main{max-width:1500px;margin:auto;padding:16px;display:grid;gap:14px}
-.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.panel{background:linear-gradient(145deg,#171121ee,#0d0a14f5);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;box-shadow:0 8px 28px #0005}
-h3{margin:0 0 14px;color:var(--gold);font-size:10px;letter-spacing:.19em}
-.label{font-size:11px;color:var(--muted)}
-.value{font-size:25px;font-weight:800;margin-top:7px;overflow-wrap:anywhere}
-.green{color:var(--green)}.red{color:var(--red)}.purple{color:var(--purple)}.gold{color:var(--gold)}
-.columns{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
-table{width:100%;border-collapse:collapse;font-size:12px}
-th{text-align:left;color:var(--muted);font-size:10px;letter-spacing:.1em;font-weight:600}
-td,th{padding:11px 8px;border-bottom:1px solid #ffffff12;white-space:nowrap}
-td{color:#e8e0f0}
-.scroll{overflow-x:auto}
-button{border:1px solid var(--line);border-radius:8px;padding:10px 18px;background:#1b1428;color:#f2edf9;font:700 12px Inter,system-ui,sans-serif;letter-spacing:.12em;cursor:pointer}
-button.start{border-color:#34775b;color:var(--green)}button.stop{border-color:#88404c;color:var(--red)}
-button:disabled{opacity:.45;cursor:not-allowed}
-.empty{padding:18px 4px;color:var(--muted);font-size:12px}
-.badge{border:1px solid #4d3867;border-radius:20px;padding:5px 9px;color:var(--green);font-size:10px}
-footer{padding:15px 20px;color:var(--muted);font-size:10px;letter-spacing:.1em;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-#updated{color:var(--muted);font-size:10px}
-@media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}}
-@media(max-width:420px){main{padding:10px}.panel{padding:12px}.value{font-size:21px}}
+body{margin:0;min-height:100vh;background:
+radial-gradient(circle at 50% 22%,#54158c55 0,transparent 20%),
+linear-gradient(145deg,#090512,#10051f 58%,#05040b);color:#f7f2ff;font:13px Arial,sans-serif;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.12;background-image:
+linear-gradient(#b688ff20 1px,transparent 1px),linear-gradient(90deg,#b688ff20 1px,transparent 1px);background-size:44px 44px}
+.shell{min-height:100vh;padding:12px 14px 56px}
+.frame{position:relative;border:1px solid #7249a7;border-radius:18px;background:linear-gradient(135deg,#1b102ed9,#0c0919e8);box-shadow:0 0 28px #7a21df33,inset 0 0 32px #0005}
+.frame:before,.frame:after{content:"";position:absolute;width:90px;height:2px;background:linear-gradient(90deg,transparent,var(--violet));top:-2px;right:18%}
+.frame:after{top:auto;bottom:-2px;right:auto;left:18%;transform:rotate(180deg)}
+.top{height:86px;display:grid;grid-template-columns:260px 1fr 260px;align-items:center;padding:8px 18px}
+.brand-mark{height:58px;display:flex;align-items:center;gap:12px}.infinity{font:700 62px/1 Georgia;color:transparent;-webkit-text-stroke:2px #eabcff;text-shadow:0 0 12px #9d38ff,0 0 20px #45baff;transform:rotate(-8deg)}
+.brand-mini{font-size:10px;color:#cdb7e7;letter-spacing:.25em}.brand-mini b{display:block;color:var(--gold);font-size:11px;margin-top:4px}
+.title{text-align:center}.title h1{margin:0;font-size:clamp(30px,4vw,52px);line-height:.9;color:#fff0c8;text-transform:uppercase;letter-spacing:.04em;text-shadow:0 0 7px #fff,0 0 16px #bc7a35,0 0 28px #6a25ae}
+.title h1 span{color:#b682ff}.subtitle{margin-top:9px;font-size:11px;font-weight:800;letter-spacing:.22em;color:#e1d4a4}
+.online{text-align:right}.online-row{display:flex;justify-content:flex-end;align-items:center;gap:9px}.shield{width:38px;height:38px;border:2px solid #55dd87;border-radius:50% 50% 55% 55%;display:grid;place-items:center;color:#55dd87;box-shadow:0 0 12px #31dc7355;font-size:19px}
+.online strong{color:#55dd87;letter-spacing:.12em}.online small{display:block;color:#55bce0;margin-top:4px}
+.controls{display:flex;justify-content:center;gap:8px;margin-top:7px}.controls button{min-width:82px;border:1px solid #66517d;border-radius:7px;padding:7px 12px;background:#100b1c;color:#aaa0bd;font-weight:800;letter-spacing:.12em;cursor:pointer}.controls .start{border-color:#5bd695;color:var(--green)}.controls .stop{border-color:#be5871;color:var(--red)}.controls button:disabled{opacity:.38;cursor:not-allowed}
+.navline{height:25px;margin:-2px 1px 0;display:flex;justify-content:center;align-items:center;gap:28px;border-top:1px solid #3d275d;border-bottom:1px solid #3d275d;color:#bfb2d1;font-size:11px;letter-spacing:.18em}
+.navline b{color:var(--gold)}
+.dashboard{max-width:1600px;margin:12px auto 0;display:grid;grid-template-columns:270px minmax(380px,1fr) 270px;gap:12px}
+.left,.right{display:grid;gap:10px}.left{grid-template-rows:auto auto}.right{grid-template-rows:auto auto auto}
+.panel{position:relative;overflow:hidden}.panel-inner{position:relative;padding:13px}
+.panel h2,.panel h3{margin:0 0 10px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.equity-head{display:flex;justify-content:space-between;align-items:flex-start}.exchange-name{color:#dfeaff;font-size:16px;font-weight:800}.exchange-name i{font-style:normal;color:#3478ff;margin-right:7px}.exchange-name.bing i{color:#65cfff}.metric{margin-top:7px;font-size:27px;font-weight:800}.change{color:var(--green);font-size:13px;font-weight:800}.change.down{color:var(--red)}
+.spark{height:48px;margin-top:5px;position:relative;overflow:hidden}.spark svg{width:100%;height:100%}.spark polyline{fill:none;stroke-width:2}
+.center{display:grid;gap:10px}.orb-stage{height:232px;display:grid;place-items:center;overflow:hidden}.orb{width:190px;height:190px;border-radius:50%;position:relative;background:radial-gradient(circle,#fff2b2 0 3%,#b978ff 4%,#24104a 11%,#7b27bc 24%,#17102c 47%,#090713 70%);box-shadow:0 0 22px #d5a7ff,0 0 55px #7824d6,inset 0 0 34px #f59cff}
+.orb:before,.orb:after{content:"";position:absolute;inset:-18px;border:2px solid #ffba42;border-radius:50%;box-shadow:0 0 12px #ffb32e;transform:rotate(28deg) scaleY(.30)}.orb:after{transform:rotate(-28deg) scaleY(.30);border-color:#a368ff}
+.orb-eye{position:absolute;inset:56px;border:1px solid #f6c66c;border-radius:50%;transform:scaleY(.55);box-shadow:0 0 18px #eab6ff}.orb-eye:after{content:"";position:absolute;width:17px;height:48px;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:100%;background:linear-gradient(#fff6c6,#7c26cb);box-shadow:0 0 12px #fff}
+.status-title{text-align:center;margin:-7px 0 7px;color:var(--gold);font-size:16px;font-weight:900;letter-spacing:.1em;text-shadow:0 0 8px #ffb233}
+.activity-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.activity-box{border:1px solid #2f1f45;border-radius:8px;padding:10px;background:#09071299}.activity-box .label{color:#aea2c2;font-size:10px}.activity-box .value{font-size:19px;font-weight:900;margin-top:4px}.activity-box .value.green{color:var(--green)}
+.chart{height:220px;padding:12px}.chart-grid{height:145px;position:relative;border-left:1px solid #65516e;border-bottom:1px solid #65516e;margin:10px 8px 0 30px;background:repeating-linear-gradient(0deg,transparent 0 36px,#ffffff10 37px)}
+.chart-grid svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.chart-grid polyline{fill:none;stroke-width:3}.axis-y{position:absolute;left:-28px;height:100%;display:flex;flex-direction:column;justify-content:space-between;color:#aaa0bd;font-size:11px}.axis-x{display:flex;justify-content:space-between;padding:5px 0 0 30px;color:#aaa0bd;font-size:11px}.chart-badge{position:absolute;right:15px;top:16px;color:var(--green);font-weight:900;border-radius:18px;padding:5px 8px;background:#0d2b20;border:1px solid #3dbf79}
+.control-orb{height:220px;display:grid;place-items:center}.mode-ring{width:190px;height:190px;border:2px solid #7040aa;border-radius:50%;display:grid;place-items:center;text-align:center;box-shadow:0 0 25px #762cd0,inset 0 0 25px #2c1253;position:relative}.mode-ring:before{content:"";position:absolute;inset:-14px;border:1px solid #bf8b38;border-radius:50%;transform:scaleY(.55);box-shadow:0 0 12px #d46bdf}.mode-ring strong{color:#9bffcc;font-size:18px}.mode-ring small{display:block;color:#ffe4a0;margin-top:5px}.power{margin-top:-45px;width:68px;height:68px;border-radius:50%;border:1px solid #d7a7ff;background:radial-gradient(circle,#a041d6,#27113f);display:grid;place-items:center;color:white;font-size:38px;line-height:1;box-shadow:0 0 30px #ad55ff}
+.list{display:grid;gap:8px}.strategy{display:grid;grid-template-columns:28px 1fr 52px 58px;align-items:center;font-size:12px}.ico{width:20px;height:20px;border:1px solid #b67aff;border-radius:50%;display:grid;place-items:center;color:#be82ff;font-size:9px}.active{color:var(--green);font-weight:800}.score{text-align:right;color:#eee1ff}
+.rows{display:grid;gap:7px}.activity{display:grid;grid-template-columns:58px 54px 52px 1fr 22px;gap:5px;align-items:center;font-size:11px}.time{color:#b5abc4}.buy{color:var(--green)}.sell{color:var(--red)}.scan{color:#c49aff}.check{color:var(--green);font-size:16px;text-align:center}
+.risk{display:grid;grid-template-columns:1fr 1fr;gap:12px}.risk-name{font-size:13px;margin-bottom:9px}.risk-list{display:grid;gap:8px;font-size:12px}.risk-list div{display:flex;justify-content:space-between}.risk-list b{color:var(--green)}
+.capital .value{font-size:27px;font-weight:900;color:var(--green);margin:7px 0}.capital small{color:#aaa0bd}.coins{text-align:right;font-size:24px;margin-top:-28px;filter:drop-shadow(0 4px 5px #000)}
+.positions table{width:100%;border-collapse:collapse;font-size:11px}.positions th{color:#a99eb9;text-align:left;font-size:9px}.positions td,.positions th{padding:7px 4px;border-bottom:1px solid #ffffff10}.positions td:last-child{text-align:right}.empty{color:#82778f;padding:14px 2px}
+.bottom{position:fixed;z-index:10;left:10px;right:10px;bottom:8px;height:46px;border:1px solid #7249a7;border-radius:12px;background:#100b20ed;display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr;align-items:center;gap:2px;padding:5px 10px;font-size:11px}
+.bottom-item{height:32px;display:flex;align-items:center;justify-content:center;gap:8px;border-left:1px solid #39254f}.bottom-item:first-child{border-left:0}.bottom .dot{width:9px;height:9px;border-radius:50%;background:#55b6ff;box-shadow:0 0 8px #55b6ff}.bottom .dot.green{background:var(--green);box-shadow:0 0 8px var(--green)}
+.ticker{color:#66cbff;font-weight:800}.ticker.bing{color:#7c82ff}
+@media(max-width:1100px){.dashboard{grid-template-columns:240px minmax(320px,1fr) 240px}.top{grid-template-columns:220px 1fr 220px}}
+@media(max-width:850px){.shell{padding:8px 8px 70px}.top{height:auto;grid-template-columns:1fr}.brand-mark,.online{display:none}.dashboard{grid-template-columns:1fr}.left,.right{grid-template-columns:1fr 1fr}.left{grid-template-rows:auto}.center{grid-row:1}.bottom{grid-template-columns:repeat(3,1fr);height:58px}.bottom-item:nth-child(n+4){display:none}.navline{display:none}}
+@media(max-width:560px){.left,.right{grid-template-columns:1fr}.metric{font-size:23px}.top{padding:10px}.title h1{font-size:28px}.subtitle{font-size:8px}.bottom{font-size:9px}.activity{grid-template-columns:50px 48px 48px 1fr 18px}}
 </style>
 </head>
 <body>
-<header>
- <div><div class="brand">ONYX <b>QUANT-X</b></div><div class="sub">AUTONOMOUS QUANTITATIVE RESEARCH TERMINAL</div></div>
- <div><div class="status">● LOCAL PAPER ACCOUNT</div><div class="sub">LIVE EXECUTION DISABLED</div></div>
- <div style="display:flex;align-items:center;gap:9px" aria-label="Trading controls">
-  <button class="start" id="startButton" type="button" onclick="control('start')">START</button>
-  <button class="stop" id="stopButton" type="button" onclick="control('stop')">STOP</button>
- </div>
-</header>
-<main>
- <section class="grid">
-  <div class="panel"><div class="label">TOTAL EQUITY · USD</div><div class="value gold" id="equity">—</div></div>
-  <div class="panel"><div class="label">AVAILABLE CASH · USD</div><div class="value" id="cash">—</div></div>
-  <div class="panel"><div class="label">REALISED P&L · USD</div><div class="value" id="realised">—</div></div>
-  <div class="panel"><div class="label">UNREALISED P&L · USD</div><div class="value" id="unrealised">—</div></div>
- </section>
-
- <section class="grid">
-  <div class="panel"><div class="label">TRADING ENGINE</div><div class="value" id="engineHealth" style="font-size:17px">—</div></div>
-  <div class="panel"><div class="label">MARKET DATA</div><div class="value" id="marketHealth" style="font-size:17px">—</div></div>
-  <div class="panel"><div class="label">EXCHANGE STATUS</div><div class="value" id="exchangeHealth" style="font-size:17px">—</div></div>
-  <div class="panel"><div class="label">OPERATING STATE</div><div class="value green" id="operatingState" style="font-size:17px">STOPPED</div></div>
- </section>
-
- <section class="grid">
-  <div class="panel"><div class="label">OPEN POSITIONS</div><div class="value purple" id="count">—</div></div>
-  <div class="panel"><div class="label">GROSS EXPOSURE · USD</div><div class="value" id="exposure">—</div></div>
-  <div class="panel"><div class="label">DRAWDOWN</div><div class="value" id="drawdown">—</div></div>
-  <div class="panel"><div class="label">DAILY LOSS</div><div class="value" id="daily">—</div></div>
- </section>
-
- <section class="columns">
-  <div class="panel">
-   <h3>OPEN POSITIONS</h3>
-   <div class="scroll"><table><thead><tr><th>MARKET</th><th>SIDE</th><th>ENTRY</th><th>MARK</th><th>STOP</th><th>TARGET</th></tr></thead><tbody id="positions"></tbody></table></div>
+<div class="shell">
+ <header class="frame top">
+  <div class="brand-mark"><div class="infinity">∞</div><div class="brand-mini">LIMITLESS<b>TRADE. EVOLVE. GROW.</b></div></div>
+  <div class="title"><h1>ONYX QUANT-<span>X</span></h1><div class="subtitle">AUTONOMOUS TRADING INTELLIGENCE</div></div>
+  <div class="online">
+   <div class="online-row"><div class="shield">✓</div><div><strong>SYSTEM ONLINE</strong><small id="modeText">PAPER MODE</small></div></div>
+   <div class="controls"><button class="start" id="startButton" type="button" onclick="control('start')">START</button><button class="stop" id="stopButton" type="button" onclick="control('stop')">STOP</button></div>
   </div>
-  <div class="panel">
-   <h3>ACCOUNT STATUS</h3>
-   <div class="label">STARTING CAPITAL</div><div class="value" id="initial">$100.00</div>
-   <div style="height:16px"></div>
-   <div class="label">PEAK EQUITY</div><div class="value" id="peak">—</div>
-   <div style="height:16px"></div>
-   <div class="label">WIN RATE · CLOSED TRADES</div><div class="value" id="winrate">—</div>
-   <div style="height:16px"></div>
-   <div class="label">PROFIT FACTOR</div><div class="value" id="profitfactor">—</div>
-   <div style="height:16px"></div>
-   <div class="label">ACCOUNT MODE</div><div class="value green" style="font-size:17px">PAPER ONLY</div>
-   <div style="height:16px"></div>
-   <div class="label">LIVE ORDERS</div><div class="value green" style="font-size:17px">DISABLED</div>
-  </div>
- </section>
+ </header>
+ <nav class="navline"><span><b>SCAN</b></span><span>•</span><span>ANALYZE</span><span>•</span><span>EXECUTE</span><span>•</span><span>PROFIT</span></nav>
 
- <section class="panel">
-  <h3>STRATEGY PERFORMANCE · REALISED P&L</h3>
-  <div class="scroll"><table><thead><tr><th>STRATEGY</th><th>TRADES</th><th>WIN RATE</th><th>PROFIT FACTOR</th><th>NET P&L</th></tr></thead><tbody id="strategies"></tbody></table></div>
- </section>
+ <main class="dashboard">
+  <section class="left">
+   <div class="frame panel"><div class="panel-inner">
+    <div class="equity-head"><div><div class="exchange-name bing"><i>◆</i>BingX</div><div class="metric" id="equity">$100.00</div><div class="change" id="equityChange">▲ 0.00%</div></div></div>
+    <div class="spark"><svg viewBox="0 0 220 48" preserveAspectRatio="none"><polyline id="equitySpark" points="0,44 30,38 55,42 80,28 105,32 130,19 155,24 180,12 220,5" stroke="#62efa3"/></svg></div>
+   </div></div>
+   <div class="frame panel"><div class="panel-inner">
+    <h2>STRATEGY ENGINES</h2><div class="list" id="strategyList">
+     <div class="strategy"><span class="ico">M</span><span>Momentum Hunter</span><span class="active">● Active</span><span class="score">—</span></div>
+     <div class="strategy"><span class="ico">R</span><span>Mean Reversion</span><span class="active">● Active</span><span class="score">—</span></div>
+     <div class="strategy"><span class="ico">B</span><span>Breakout Scanner</span><span class="active">● Active</span><span class="score">—</span></div>
+     <div class="strategy"><span class="ico">V</span><span>Volatility Expansion</span><span class="active">● Active</span><span class="score">—</span></div>
+     <div class="strategy"><span class="ico">O</span><span>Order Book Intel</span><span class="active">● Active</span><span class="score">—</span></div>
+     <div class="strategy"><span class="ico">X</span><span>Multi-Timeframe AI</span><span class="active">● Active</span><span class="score">—</span></div>
+    </div>
+   </div></div>
+  </section>
 
- <section class="panel">
-  <h3>CLOSED TRADE HISTORY</h3>
-  <div class="scroll"><table><thead><tr><th>ID</th><th>MARKET</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>NET P&L</th><th>STRATEGY</th><th>REASON</th></tr></thead><tbody id="trades"></tbody></table></div>
- </section>
+  <section class="center">
+   <div class="frame panel"><div class="orb-stage"><div class="orb"><div class="orb-eye"></div></div></div><div class="status-title" id="statusTitle">CAPITAL PRESERVATION MODE</div></div>
+   <div class="frame panel chart"><h3>PERFORMANCE OVERVIEW</h3><div class="chart-grid"><div class="axis-y"><span>+15%</span><span>+10%</span><span>+5%</span><span>0%</span></div><svg viewBox="0 0 600 145" preserveAspectRatio="none"><polyline id="portfolioLine" points="0,130 70,118 140,103 210,78 280,88 350,57 420,63 490,28 600,12" stroke="#62efa3"/><polyline id="benchmarkLine" points="0,132 70,126 140,118 210,98 280,104 350,82 420,84 490,56 600,45" stroke="#ffc65b"/></svg><div class="chart-badge" id="chartBadge">0.00%</div></div><div class="axis-x"><span id="time1">—</span><span id="time2">—</span><span id="time3">—</span><span id="time4">—</span></div></div>
+   <div class="frame panel"><div class="panel-inner activity-row">
+    <div class="activity-box"><div class="label">TOTAL EQUITY</div><div class="value green" id="totalEquity">$100.00</div></div>
+    <div class="activity-box"><div class="label">REALIZED P&amp;L</div><div class="value" id="realized">$0.00</div></div>
+    <div class="activity-box"><div class="label">OPEN POSITIONS</div><div class="value" id="positionCount">0</div></div>
+   </div></div>
+  </section>
 
- <section class="panel">
-  <h3>RECENT ENGINE EVENTS</h3>
-  <div id="events" class="empty">Waiting for event data…</div>
- </section>
- <div id="updated">Connecting to local account database…</div>
-</main>
-<footer><span>ONYX QUANT-X · READ-ONLY DASHBOARD</span><span>USD PAPER ACCOUNT</span><span>NO LIVE ORDERS · NO PRIVATE KEYS</span></footer>
+  <section class="right">
+   <div class="frame panel capital"><div class="panel-inner"><h3>PORTFOLIO OVERVIEW</h3><div class="value" id="capitalValue">$100.00</div><small id="capitalPnl">Total P&amp;L: $0.00</small><div class="coins">● ● ●<br>◆ ◆</div></div></div>
+   <div class="frame panel"><div class="panel-inner"><h3>LIVE ACTIVITY</h3><div class="rows" id="liveActivity"><div class="activity"><span class="time">—</span><span class="scan">SCAN</span><span>BingX</span><span>Awaiting engine data</span><span class="check">○</span></div></div></div></div>
+   <div class="frame panel risk"><div class="panel-inner"><h3>RISK &amp; CAPITAL CONTROL</h3><div class="risk"><div><div class="risk-name">Risk per Trade</div><div class="risk-list"><div><span>Max Drawdown</span><b id="drawdown">0.00%</b></div><div><span>Daily Loss</span><b id="dailyLoss">0.00%</b></div><div><span>Available Cash</span><b id="availableCash">$100.00</b></div></div></div><div><div class="risk-name">Capital</div><div class="risk-list"><div><span>Exposure</span><b id="exposure">$0.00</b></div><div><span>Reserved</span><b>$0.00</b></div><div><span>Mode</span><b id="modeValue">PAPER</b></div></div></div></div></div></div>
+  </section>
+ </main>
+</div>
+
+<footer class="bottom">
+ <div class="bottom-item"><span class="dot"></span><span class="ticker bing">◆</span><span>Exchange: BingX</span></div>
+ <div class="bottom-item"><span class="dot"></span><span id="strategyCount">Strategies: Standby</span></div>
+ <div class="bottom-item"><span class="dot green"></span><span id="liveMode">Mode: Paper</span></div>
+ <div class="bottom-item"><span>◷</span><span id="updated">Waiting for state</span></div>
+ <div class="bottom-item"><span>◎</span><span id="nextScan">Next Scan: —</span></div>
+</footer>
 
 <script>
 const $=id=>document.getElementById(id);
-const money=n=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:4,maximumFractionDigits:4});
-const num=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:8});
+const money=n=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:2});
+const num=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:4});
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function colour(id,n){$(id).className="value "+(Number(n)>0?"green":Number(n)<0?"red":"")}
 function render(s){
- const a=s.account||{};
- $("equity").textContent=money(a.equity);
- $("cash").textContent=money(a.available_cash??a.cash);
- $("realised").textContent=money(a.realised_pnl);
- $("unrealised").textContent=money(a.unrealised_pnl);
- colour("realised",a.realised_pnl);colour("unrealised",a.unrealised_pnl);
- $("count").textContent=a.position_count??0;
- $("exposure").textContent=money(a.gross_exposure);
- $("drawdown").textContent=num(a.drawdown_pct)+"%";
- $("daily").textContent=num(a.daily_loss_pct)+"%";
- $("initial").textContent=money(a.initial_cash);
- $("peak").textContent=money(a.peak_equity);
- const performance=a.performance||{};
- $("winrate").textContent=num(performance.win_rate)+"%";
- $("profitfactor").textContent=performance.profit_factor==null?"—":num(performance.profit_factor);
- const health=s.health||{};
- $("engineHealth").textContent=safe(health.engine||"not_observed").toUpperCase();
- $("marketHealth").textContent=safe(health.market_data||"not_observed").toUpperCase();
- $("exchangeHealth").textContent=safe(health.exchange||"not_observed").toUpperCase();
- const operating=s.operating_state||{desired_state:"STOPPED",status:"STOPPED"};
- $("operatingState").textContent=safe(operating.status).toUpperCase();
- $("startButton").disabled=operating.status!=="STOPPED";
- $("stopButton").disabled=operating.desired_state==="STOPPED";
+ const a=s.account||{}, op=s.operating_state||{desired_state:"STOPPED",status:"STOPPED"};
+ const equity=Number(a.equity||a.initial_cash||100), realized=Number(a.realised_pnl||0), unrealized=Number(a.unrealised_pnl||0);
+ $("equity").textContent=money(equity);$("totalEquity").textContent=money(equity);$("capitalValue").textContent=money(equity);
+ $("realized").textContent=money(realized);$("capitalPnl").textContent="Total P&L: "+money(realized+unrealized);
+ $("availableCash").textContent=money(a.available_cash??a.cash);$("exposure").textContent=money(a.gross_exposure);
+ $("positionCount").textContent=a.position_count??(a.open_positions||[]).length;
+ $("drawdown").textContent=num(a.drawdown_pct)+"%";$("dailyLoss").textContent=num(a.daily_loss_pct)+"%";
+ $("modeValue").textContent=safe(s.mode||"PAPER");$("modeText").textContent=(s.mode||"PAPER")+" MODE";
+ $("liveMode").textContent="Mode: "+(s.mode||"PAPER");
+ const initial=Number(a.initial_cash||100), pct=(equity/initial-1)*100;
+ $("equityChange").textContent=(pct>=0?"▲ ":"▼ ") + Math.abs(pct).toFixed(2)+"%";
+ $("equityChange").className="change"+(pct<0?" down":"");$("chartBadge").textContent=(pct>=0?"+":"")+pct.toFixed(2)+"%";
+ $("statusTitle").textContent=op.status==="RUNNING"?"AUTONOMOUS TRADING ACTIVE":op.status==="STOPPING"?"SAFE SHUTDOWN IN PROGRESS":"CAPITAL PRESERVATION MODE";
+ $("startButton").disabled=op.status!=="STOPPED";$("stopButton").disabled=op.desired_state==="STOPPED";
+ $("strategyCount").textContent="Strategies: "+(op.status==="RUNNING"?"Active":"Standby");
 
  const positions=a.open_positions||[];
- $("positions").innerHTML=positions.length?positions.map(p=>`<tr>
- <td>${safe(p.symbol)}</td><td>${safe(p.side)}</td>
- <td>${num(p.entry_price)}</td><td>${num(p.mark_price)}</td>
- <td>${num(p.stop_price)}</td><td>${num(p.target_price)}</td></tr>`).join("")
- :'<tr><td colspan="6" class="empty">No open positions</td></tr>';
-
- const trades=s.trades||[];
- $("trades").innerHTML=trades.length?trades.map(t=>`<tr>
- <td>${safe(t.id)}</td><td>${safe(t.symbol)}</td><td>${safe(t.side)}</td>
- <td>${num(t.entry_price)}</td><td>${num(t.exit_price)}</td>
- <td class="${Number(t.net_pnl)>=0?'green':'red'}">${money(t.net_pnl)}</td>
- <td>${safe(t.strategy)}</td><td>${safe(t.reason)}</td></tr>`).join("")
- :'<tr><td colspan="8" class="empty">No closed trades recorded</td></tr>';
-
- const byStrategy=performance.by_strategy||{};
- const strategies=Object.entries(byStrategy);
- $("strategies").innerHTML=strategies.length?strategies.map(([name,p])=>`<tr>
- <td>${safe(name)}</td><td>${safe(p.trade_count)}</td>
- <td>${num(p.win_rate)}%</td>
- <td>${p.profit_factor==null?"—":num(p.profit_factor)}</td>
- <td class="${Number(p.net_pnl)>=0?'green':'red'}">${money(p.net_pnl)}</td></tr>`).join("")
- :'<tr><td colspan="5" class="empty">No closed strategy trades recorded</td></tr>';
-
- const events=s.events||[];
- $("events").innerHTML=events.length?events.slice(0,15).map(e=>
- `<div style="padding:9px 2px;border-bottom:1px solid #ffffff12">
- <span class="gold">${safe(e.event||"EVENT")}</span>
- <span class="label"> ${safe(e.timestamp||"")}</span>
- <div class="label">${safe(typeof e.details==="string"?e.details:JSON.stringify(e.details||{}))}</div>
- </div>`).join(""):'No recent events';
- $("updated").textContent="Last database refresh: "+new Date().toLocaleTimeString()+" · Auto refresh: 5 seconds";
+ if(positions.length){
+  $("liveActivity").innerHTML=positions.slice(0,4).map(p=>`<div class="activity"><span class="time">POS</span><span class="${p.side==="long"?"buy":"sell"}">${safe(p.side).toUpperCase()}</span><span>${safe(p.symbol)}</span><span>Entry ${num(p.entry_price)}</span><span class="check">✓</span></div>`).join("");
+ }else{
+  const events=(s.events||[]).slice(0,5);
+  $("liveActivity").innerHTML=events.length?events.map(e=>{
+   const d=typeof e.details==="string"?e.details:safe(JSON.stringify(e.details||{}));
+   const time=e.timestamp?new Date(Number(e.timestamp)*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—";
+   return `<div class="activity"><span class="time">${time}</span><span class="scan">${safe(e.event||"EVENT").replace(/_/g," ").slice(0,8)}</span><span>BingX</span><span>${safe(d).slice(0,34)}</span><span class="check">✓</span></div>`;
+  }).join(""):'<div class="activity"><span class="time">—</span><span class="scan">SCAN</span><span>BingX</span><span>Awaiting engine data</span><span class="check">○</span></div>';
+ }
+ const perf=a.performance||{}, by=perf.by_strategy||{};
+ let i=0;
+ for(const row of document.querySelectorAll("#strategyList .strategy")){
+  const name=["momentum","mean_reversion","breakout","volatility_expansion","orderbook","ensemble"][i++];
+  const value=by[name];row.querySelector(".score").textContent=value?num(value.win_rate)+"%":"—";
+ }
+ const now=new Date();
+ $("updated").textContent="Updated "+now.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+ $("nextScan").textContent="Next Scan: "+now.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
 }
 async function control(action){
- $("startButton").disabled=true;
- $("stopButton").disabled=true;
+ $("startButton").disabled=true;$("stopButton").disabled=true;
  try{
-  const r=await fetch("/api/control",{
-   method:"POST",
-   headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({action})
-  });
-  const result=await r.json();
-  if(!r.ok)throw new Error(result.error||"HTTP "+r.status);
+  const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
+  const result=await r.json();if(!r.ok)throw new Error(result.error||"HTTP "+r.status);
   await refresh();
- }catch(e){
-  $("updated").textContent="Control request failed: "+e.message;
-  await refresh();
- }
+ }catch(e){$("updated").textContent="Control error: "+e.message;await refresh()}
 }
 async function refresh(){
  try{
-  const r=await fetch("/api/state",{cache:"no-store"});
-  if(!r.ok)throw new Error("API HTTP "+r.status);
-  const s=await r.json();
-  if(s.error)throw new Error(s.error);
-  render(s);
- }catch(e){
-  $("updated").textContent="Dashboard API error: "+e.message;
- }
+  const r=await fetch("/api/state",{cache:"no-store"});if(!r.ok)throw new Error("API HTTP "+r.status);
+  const s=await r.json();if(s.error)throw new Error(s.error);render(s);
+ }catch(e){$("updated").textContent="API error: "+e.message;$("statusTitle").textContent="SYSTEM STATUS UNAVAILABLE"}
 }
-refresh();
-setInterval(refresh,5000);
+refresh();setInterval(refresh,5000);
 </script>
 </body>
 </html>
