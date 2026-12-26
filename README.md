@@ -1,7 +1,8 @@
 # ONYX QUANT-X
 
 ONYX QUANT-X is a BingX-only USDT perpetual futures trading platform for
-authenticated production use. `TRADING_MODE=LIVE` is the default. The default
+authenticated production use. Startup defaults to explicit-paper mode. Live
+mode requires `TRADING_MODE=LIVE`. The default
 REST target is `https://open-api.bingx.com`; demo/VST mode is never used as a
 production fallback.
 

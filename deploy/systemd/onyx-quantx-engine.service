@@ -10,10 +10,6 @@ Group=onyx
 WorkingDirectory=/opt/onyx-quantx
 EnvironmentFile=-/etc/onyx-quantx/engine.env
 Environment=ONYX_DB_PATH=/var/lib/onyx-quantx/onyx.db
-Environment=TRADING_MODE=LIVE
-Environment=BINGX_DEMO_MODE=false
-Environment=BINGX_BASE_URL=https://open-api.bingx.com
-Environment=LIVE_TRADING_ENABLED=true
 ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx --service
 Restart=always
 RestartSec=5

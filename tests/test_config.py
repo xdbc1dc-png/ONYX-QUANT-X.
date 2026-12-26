@@ -4,15 +4,24 @@ from onyx_quantx.config import Config
 
 
 class ConfigTests(unittest.TestCase):
-    def test_live_production_is_default_but_explicit_paper_remains_available(self):
+    def test_startup_is_paper_safe_and_live_requires_explicit_configuration(self):
         config = Config().validate()
-        self.assertEqual(config.mode, "LIVE")
+        self.assertEqual(config.mode, "PAPER")
         self.assertFalse(config.bingx_demo_mode)
-        self.assertTrue(config.live_trading_enabled)
+        self.assertFalse(config.live_trading_enabled)
+        paper = Config(mode="PAPER").validate()
+        self.assertEqual(paper.mode, "PAPER")
+        live = Config(
+            mode="LIVE",
+            live_trading_enabled=True,
+            bingx_demo_mode=False,
+            bingx_base_url="https://open-api.bingx.com",
+        ).validate()
+        self.assertEqual(live.mode, "LIVE")
+        self.assertTrue(live.live_trading_enabled)
         self.assertEqual(
-            config.bingx_base_url, "https://open-api.bingx.com"
+            live.bingx_base_url, "https://open-api.bingx.com"
         )
-        self.assertEqual(Config(mode="paper").validate().mode, "paper")
 
     def test_live_mode_rejects_demo_and_disabled_live_configuration(self):
         with self.assertRaisesRegex(RuntimeError, "cannot use BingX demo"):

@@ -38,6 +38,36 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(unknown["state"], "UNKNOWN")
         self.assertEqual(len(self.store.list_orders()), 1)
 
+    def test_protection_orders_are_persisted_and_visible(self):
+        self.store.save_protection_order(
+            "sl-1",
+            "STOP_LOSS",
+            "BTC-USDT",
+            "SELL",
+            "0.001",
+            "95000",
+            status="NEW",
+            verified=True,
+            raw_response={"accepted": True},
+        )
+        self.store.save_protection_order(
+            "tp-1",
+            "TAKE_PROFIT",
+            "BTC-USDT",
+            "SELL",
+            "0.001",
+            "105000",
+            status="NEW",
+            verified=True,
+            raw_response={"accepted": True},
+        )
+        snapshot = self.store.live_snapshot()
+        self.assertEqual(len(snapshot["protections"]), 2)
+        self.assertEqual(
+            {item["protection_type"] for item in snapshot["protections"]},
+            {"STOP_LOSS", "TAKE_PROFIT"},
+        )
+
     def test_invalid_state_is_rejected(self):
         self.store.create_order(
             "onyx-3", "SOL/USDT:USDT", "buy", "market", "1"

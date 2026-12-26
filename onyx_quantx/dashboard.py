@@ -97,6 +97,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                     * float(position["mark_price"] or position["entry_price"]))
                                 for position in live["positions"]
                             ),
+                            "available_margin": account["available_margin"],
+                            "reserved_margin": sum(
+                                float(position["initial_margin"])
+                                for position in live["positions"]
+                            ),
                             "realised_pnl": account["realized_pnl"],
                             "unrealised_pnl": account["unrealized_pnl"],
                             "open_positions": [
@@ -124,7 +129,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "open_orders": live["open_orders"],
                         "income": live["income"],
                         "positions": live["positions"],
-                        "events": [],
+                        "protections": live["protections"],
+                        "events": live["audit_events"],
                         "operating_state": live_state.operating_state(),
                         "health": live_state.engine_health(),
                         "mode": "LIVE",

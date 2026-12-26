@@ -137,7 +137,11 @@ function render(s){
 
  const positions=a.open_positions||[];
  if(positions.length){
-  $("liveActivity").innerHTML=positions.slice(0,4).map(p=>`<div class="activity"><span class="time">POS</span><span class="${p.side==="long"?"buy":"sell"}">${safe(p.side).toUpperCase()}</span><span>${safe(p.symbol)}</span><span>Entry ${num(p.entry_price)}</span><span class="check">✓</span></div>`).join("");
+  const protections=s.protections||[];
+  $("liveActivity").innerHTML=positions.slice(0,4).map(p=>{
+   const protectedFor=(protections.filter(x=>x.symbol===p.symbol&&x.verified===1).length>=2);
+   return `<div class="activity"><span class="time">POS</span><span class="${p.side==="long"?"buy":"sell"}">${safe(p.side).toUpperCase()}</span><span>${safe(p.symbol)}</span><span>${protectedFor?"Protected":"UNPROTECTED"} Entry ${num(p.entry_price)}</span><span class="${protectedFor?"check":"sell"}">${protectedFor?"✓":"!"}</span></div>`;
+  }).join("");
  }else{
   const events=(s.events||[]).slice(0,5);
   $("liveActivity").innerHTML=events.length?events.map(e=>{

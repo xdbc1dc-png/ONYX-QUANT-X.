@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 from .bingx_client import BingXClient
 from .exchange_state import ExchangeStateStore
@@ -19,7 +20,7 @@ class BingXStream:
         self.client = client
         self.state = state
         self.listen_key = None
-        self._socket = None
+        self._socket: Any = None
         self._stop = threading.Event()
 
     def create_private_stream(self):
