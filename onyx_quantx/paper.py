@@ -612,6 +612,22 @@ class PaperBroker:
 
         return self.operating_state()
 
+    def disarm_on_engine_start(self):
+        """Disarm without liquidating positions, while honoring a pending STOP."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT desired_state,status FROM operating_state WHERE id=1"
+            ).fetchone()
+            status = "STOPPING" if row["status"] == "STOPPING" else "STOPPED"
+            db.execute(
+                "UPDATE operating_state SET desired_state='STOPPED',status=?,"
+                "updated_at=? WHERE id=1",
+                (status, time.time()),
+            )
+            self._event(db, "ENGINE_RESTART_DISARMED", {"status": status})
+        return self.operating_state()
+
     def set_operating_status(self, status):
         if status not in {"STARTING", "RUNNING", "STOPPING", "STOPPED", "ERROR"}:
             raise ValueError("invalid operating status")
@@ -638,6 +654,25 @@ class PaperBroker:
             })
 
         return self.operating_state()
+
+    def complete_stop_if_flat(self):
+        """Complete a pending STOP only if it is still requested and flat."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT desired_state,status FROM operating_state WHERE id=1"
+            ).fetchone()
+            if (row["desired_state"] != "STOPPED" or row["status"] != "STOPPING"
+                    or self._positions(db)):
+                return False
+            db.execute(
+                "UPDATE operating_state SET status='STOPPED',updated_at=? WHERE id=1",
+                (time.time(),),
+            )
+            self._event(db, "ENGINE_STATUS_CHANGED", {
+                "desired_state": "STOPPED", "status": "STOPPED",
+            })
+            return True
 
     def record_engine_health(
         self, status, market_data="NOT_OBSERVED", *,

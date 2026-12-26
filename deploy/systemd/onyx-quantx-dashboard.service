@@ -5,18 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=onyx
+User=onyx-dashboard
 Group=onyx
-WorkingDirectory=/opt/onyx-quantx
-EnvironmentFile=-/etc/onyx-quantx/engine.env
-UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET
-Environment=PAPER_DB_PATH=/var/lib/onyx-quantx/onyx.db
-ExecStart=/opt/onyx-quantx/.venv/bin/python -m onyx_quantx.dashboard
-ExecStartPost=/opt/onyx-quantx/deploy/healthcheck.sh
+WorkingDirectory=/opt/onyx-quantx/current
+UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET BINGX_API_PASSWORD
+ExecStart=/usr/bin/env TRADING_MODE=PAPER LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=false BINGX_DEMO_MODE=false ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db DASHBOARD_HOST=127.0.0.1 /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx.dashboard
+ExecStartPost=/opt/onyx-quantx/current/deploy/healthcheck.sh
 Restart=always
 RestartSec=5
-UMask=0077
-StateDirectory=onyx-quantx
+UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

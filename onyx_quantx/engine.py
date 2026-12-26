@@ -276,18 +276,20 @@ class PaperTradingEngine:
         """Run as a persistent service, honoring durable dashboard state."""
         interval = float(interval or CFG.scan_interval)
         self._service_mode = True
-        self.broker.request_operating_state("STOPPED")
+        self.broker.disarm_on_engine_start()
         while True:
             state = self.broker.operating_state()
             if state["desired_state"] == "STOPPED":
-                positions = self.broker.snapshot()["open_positions"]
+                positions = []
+                if state["status"] == "STOPPING":
+                    positions = self.broker.snapshot()["open_positions"]
                 if positions:
-                    self.broker.set_operating_status("STOPPING")
                     self.broker.record_engine_health("STOPPING")
                     self._close_positions_for_shutdown(positions)
                     positions = self.broker.snapshot()["open_positions"]
+                if state["status"] == "STOPPING" and not positions:
+                    self.broker.complete_stop_if_flat()
                 if not positions:
-                    self.broker.set_operating_status("STOPPED")
                     self.broker.record_engine_health("STOPPED")
                 time.sleep(min(interval, 5) if positions else interval)
                 continue
