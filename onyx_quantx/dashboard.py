@@ -227,6 +227,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             body = json.dumps({"error": "operating state unavailable"})
             self.send_data(body, "application/json; charset=utf-8", status=500)
             return
+        except RuntimeError as exc:
+            body = json.dumps({"error": str(exc)})
+            self.send_data(body, "application/json; charset=utf-8", status=409)
+            return
 
         self.send_data(
             json.dumps({"operating_state": state}),

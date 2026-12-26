@@ -25,6 +25,10 @@ class ExchangeStateStoreTests(unittest.TestCase):
         self.assertEqual(dict(duplicate), dict(first))
 
     def test_engine_restart_disarms_running_state_without_clearing_halt(self):
+        self.store.record_engine_health(
+            "READY", exchange="PRODUCTION", market_data="HEALTHY",
+            reconciled=True,
+        )
         self.store.request_operating_state("RUNNING")
         self.store.stop_on_engine_start()
         state = self.store.operating_state()
@@ -35,6 +39,34 @@ class ExchangeStateStoreTests(unittest.TestCase):
         state = self.store.operating_state()
         self.assertEqual(state["status"], "HALTED")
         self.assertEqual(state["emergency_halt"], 1)
+
+    def test_live_start_requires_fresh_ready_reconciliation(self):
+        with self.assertRaisesRegex(RuntimeError, "readiness is not verified"):
+            self.store.request_operating_state("RUNNING")
+        self.store.record_engine_health(
+            "READY",
+            exchange="DEMO_VST",
+            market_data="HEALTHY",
+            reconciled=True,
+        )
+        state = self.store.request_operating_state("RUNNING")
+        self.assertEqual(state["desired_state"], "RUNNING")
+
+    def test_live_start_rejects_stale_ready_reconciliation(self):
+        self.store.record_engine_health(
+            "READY",
+            exchange="PRODUCTION",
+            market_data="HEALTHY",
+            reconciled=True,
+        )
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE live_engine_health SET last_reconciliation=?,heartbeat=? "
+                "WHERE singleton=1",
+                (0, 0),
+            )
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            self.store.request_operating_state("RUNNING")
 
     def test_order_state_transition_is_persisted(self):
         self.store.create_order(
@@ -196,6 +228,10 @@ class ExchangeStateStoreTests(unittest.TestCase):
     def test_running_state_persists_and_emergency_halt_blocks_restart(self):
         self.assertEqual(
             self.store.operating_state()["desired_state"], "STOPPED"
+        )
+        self.store.record_engine_health(
+            "READY", exchange="PRODUCTION", market_data="HEALTHY",
+            reconciled=True,
         )
         self.store.request_operating_state("RUNNING")
         self.assertEqual(

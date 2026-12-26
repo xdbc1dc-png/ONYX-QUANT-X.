@@ -888,6 +888,26 @@ class ExchangeStateStore:
             ).fetchone()
             if control["emergency_halt"] and desired_state == "RUNNING":
                 raise RuntimeError("persistent emergency halt is active")
+            if desired_state == "RUNNING":
+                health = db.execute(
+                    "SELECT status,last_reconciliation,heartbeat "
+                    "FROM live_engine_health WHERE singleton=1"
+                ).fetchone()
+                if health is None or health["status"] != "READY":
+                    raise RuntimeError(
+                        "START refused: exchange readiness is not verified"
+                    )
+                reconciled_at = health["last_reconciliation"]
+                heartbeat = health["heartbeat"]
+                now = time.time()
+                if (
+                    reconciled_at is None
+                    or now - float(reconciled_at) > 30
+                    or now - float(heartbeat) > 30
+                ):
+                    raise RuntimeError(
+                        "START refused: reconciliation or engine heartbeat is stale"
+                    )
             status = "STARTING" if desired_state == "RUNNING" else "STOPPING"
             db.execute(
                 "UPDATE live_operating_control SET desired_state=?,status=?,"
