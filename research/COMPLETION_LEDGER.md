@@ -1,6 +1,7 @@
 # ONYX QUANT-X completion ledger
 
-**Branch:** `copilot/onyx-vst-hardening`
+**Branch:** `copilot/onyx-ledger-pointer`
+**Ledger PR:** #22 (dependent on #21)
 **Implementation PR:** #21 (dependent on #20)
 **Parent PR #20 head:** `4eef7f48a652291137d746aa448cc1b12d6df6da`
 **Updated:** 2026-12-26
@@ -28,6 +29,12 @@
 - Runs long and short sequentially, verifies exchange fills, sizes protection
   to confirmed position quantity, verifies active protection readback, closes
   only positions it opened, and cancels only its own protection orders.
+- It now requires account-wide flatness, API entry/close availability, and
+  reports per-side and emergency-close evidence without touching unrelated
+  account state.
+- Live hedge-mode protection submits without `reduceOnly`; one-way mode submits
+  with `reduceOnly=true`. Entry completion now requires exact exchange position
+  and active stop/take-profit readback before reporting protected=true.
 - Does not invent partial fills. Reports the lifecycle as partial when an
   exchange or deployed-service step is not actually observed.
 - The local restart-state check is isolated and is not represented as a real
@@ -39,8 +46,8 @@
 
 ## Latest local validation
 
-- 167 unittest tests passed, including 19 subtests.
-- 167 pytest tests passed, including 19 subtests.
+- 169 unittest tests passed, including 19 subtests.
+- 169 pytest tests passed, including 19 subtests.
 - Ruff passed.
 - Mypy passed.
 - Bandit passed.
@@ -68,7 +75,8 @@
 ## Continuation
 
 PR #20 remains open as a draft against `main`; repository rules blocked direct
-updates to its head branch, so implementation PR #21 is a draft based on PR #20.
+updates to its head branch, so implementation PR #21 is a draft based on PR #20
+and ledger PR #22 is based on PR #21.
 Run the owner-controlled VST runner only with demo credentials and a dedicated
 flat demo symbol/account. Then verify engine STOP/restart/START and deployment
 on the target Ubuntu host. Do not mark the project accepted or enable live

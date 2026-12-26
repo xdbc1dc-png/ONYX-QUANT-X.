@@ -42,7 +42,8 @@ class BingXAcceptanceTests(unittest.TestCase):
 
         def contracts(self, symbol):
             return {"data": [{
-                "symbol": symbol, "status": 1, "apiStateOpen": "true",
+                "symbol": symbol, "status": 1,
+                "apiStateOpen": "true", "apiStateClose": "true",
                 "tradeMinQuantity": "0.001",
                 "tradeMinUSDT": "5",
                 "quantityPrecision": 3, "pricePrecision": 2,
@@ -228,7 +229,8 @@ class BingXAcceptanceTests(unittest.TestCase):
 
             def contracts(self, symbol):
                 return {"data": [{
-                    "symbol": symbol, "status": 1, "apiStateOpen": "true",
+                    "symbol": symbol, "status": 1,
+                    "apiStateOpen": "true", "apiStateClose": "true",
                     "tradeMinQuantity": "0.001", "tradeMinUSDT": "5",
                     "quantityPrecision": 3, "pricePrecision": 2,
                     "maxLongLeverage": 100, "maxShortLeverage": 100,
@@ -293,6 +295,22 @@ class BingXAcceptanceTests(unittest.TestCase):
         self.assertEqual(report["overall"], "FAIL")
         self.assertEqual(gateway.writes, [])
         self.assertEqual(client.current_positions[0]["positionId"], "owner-position")
+
+    def test_execution_refuses_preexisting_order(self):
+        client = self.Client()
+        client.orders.append({
+            "orderId": "owner-order", "status": "NEW",
+            "symbol": "ETH-USDT",
+        })
+        gateway = self.Gateway(client)
+        with patch.dict(os.environ, self._environment(), clear=True):
+            report = run_demo_acceptance(
+                execute=True, quantity="0.09", timeout=5,
+                _client=client, _gateway=gateway,
+            )
+        self.assertEqual(report["overall"], "FAIL")
+        self.assertEqual(gateway.writes, [])
+        self.assertEqual(client.orders[0]["orderId"], "owner-order")
 
     def test_execution_rejects_quantity_above_equity_cap_before_writes(self):
         client = self.Client()
