@@ -47,31 +47,34 @@ class LiveExchangeGateway:
             "options": {"defaultType": "swap"},
         })
 
-    def _call(self, method, *args, **kwargs):
+    def _call(self, method, *args, retry_safe=False, **kwargs):
         operation = getattr(self.client, method)
-        for attempt in range(3):
+        max_attempts = 3 if retry_safe else 1
+        for attempt in range(max_attempts):
             try:
                 return operation(*args, **kwargs)
             except (ccxt.NetworkError, ccxt.ExchangeNotAvailable,
                     ccxt.RequestTimeout):
-                if attempt == 2:
+                if attempt == max_attempts - 1:
                     return {"__unknown_outcome": True, "method": method}
                 time.sleep(0.25 * (2 ** attempt))
             except ccxt.RateLimitExceeded:
+                if not retry_safe:
+                    return {"__unknown_outcome": True, "method": method}
                 time.sleep(1 * (attempt + 1))
-                if attempt == 2:
+                if attempt == max_attempts - 1:
                     return {"__unknown_outcome": True, "method": method}
 
     def new_client_order_id(self):
         return f"onyx-{uuid.uuid4().hex}"
 
     def fetch_balance(self):
-        return self._call("fetch_balance")
+        return self._call("fetch_balance", retry_safe=True)
 
     def fetch_positions(self, symbols=None):
         if symbols:
-            return self._call("fetch_positions", symbols)
-        return self._call("fetch_positions")
+            return self._call("fetch_positions", symbols, retry_safe=True)
+        return self._call("fetch_positions", retry_safe=True)
 
     def set_leverage(self, symbol, leverage):
         return self._call("set_leverage", leverage, symbol)
@@ -143,7 +146,9 @@ class LiveExchangeGateway:
         return {"state": "CANCELLED", "response": response}
 
     def fetch_order(self, order_id, symbol):
-        response = self._call("fetch_order", order_id, symbol)
+        response = self._call(
+            "fetch_order", order_id, symbol, retry_safe=True
+        )
         if isinstance(response, dict) and response.get("__unknown_outcome"):
             return {"state": "UNKNOWN", "ambiguous": True}
         if not isinstance(response, dict):
