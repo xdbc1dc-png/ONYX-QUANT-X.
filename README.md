@@ -23,11 +23,14 @@ not manage or close existing positions; inspect those on BingX.
 - No order is submitted merely by loading credentials or starting the process.
 - Order writes are not blindly retried. Ambiguous transport outcomes are
   reconciled by client order ID/exchange order ID.
-- Entry orders use the central risk engine and verified quantity precision.
+- Live entries are disabled; the central futures risk gate is not yet wired
+  into execution.
 - Protection and order handling require further authenticated demo verification
   before any production use.
-- STOP blocks entries, cancels outstanding entry orders, and either flattens
-  positions or preserves them according to `LIVE_STOP_POSITION_POLICY`.
+- STOP attempts to cancel identifiable entry orders before applying
+  `LIVE_STOP_POSITION_POLICY`. Ambiguous orders, unconfirmed cancellation,
+  remaining positions or outstanding protection after flattening cause a halt
+  and require direct exchange oversight.
 - Dashboard closure does not stop the engine service.
 
 The initial trading limits are configurable and implemented as 0.5% risk per
