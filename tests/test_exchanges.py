@@ -1,4 +1,5 @@
 import unittest
+import time
 from unittest.mock import patch
 
 import ccxt
@@ -16,7 +17,14 @@ class ExchangeAdapterTests(unittest.TestCase):
 
         class Client:
             def market(self, symbol):
-                return {"limits": {}, "precision": {}}
+                return {
+                    "active": True,
+                    "swap": True,
+                    "linear": True,
+                    "settle": "USDT",
+                    "limits": {},
+                    "precision": {},
+                }
 
             def fetch_ticker(self, symbol):
                 return {
@@ -39,6 +47,8 @@ class ExchangeAdapterTests(unittest.TestCase):
         venue = object.__new__(Venue)
         venue.name = "test"
         venue.client = Client()
+        venue._markets = None
+        venue._markets_loaded_at = None
         return venue, now_ms
 
     def test_snapshot_rejects_stale_ticker(self):
@@ -96,7 +106,11 @@ class ExchangeAdapterTests(unittest.TestCase):
             "OLD/USDT:USDT": {
                 "active": False, "swap": True, "linear": True, "settle": "USDT",
             },
+            "UNKNOWN/USDT:USDT": {
+                "swap": True, "linear": True, "settle": "USDT",
+            },
         }
+        venue._markets_loaded_at = time.monotonic()
         self.assertEqual(venue.perpetual_symbols(), ["BTC/USDT:USDT"])
 
     def test_market_scan_filters_illiquid_and_wide_spread_contracts(self):
@@ -112,6 +126,7 @@ class ExchangeAdapterTests(unittest.TestCase):
                 "active": True, "swap": True, "linear": True, "settle": "USDT",
             },
         }
+        venue._markets_loaded_at = time.monotonic()
 
         class Client:
             def fetch_tickers(self, symbols):
@@ -141,6 +156,29 @@ class ExchangeAdapterTests(unittest.TestCase):
             venue.client.symbols,
             ["BTC/USDT:USDT", "ETH/USDT:USDT", "THIN/USDT:USDT"],
         )
+
+    def test_market_metadata_refreshes_after_cache_ttl(self):
+        venue = object.__new__(Venue)
+        venue._markets = {"old": {"active": True}}
+        venue._markets_loaded_at = 0
+        calls = []
+
+        class Client:
+            def load_markets(self, **kwargs):
+                calls.append(kwargs)
+                return {"fresh": {"active": True}}
+
+        venue.client = Client()
+        with patch("onyx_quantx.exchanges.time.monotonic", return_value=400):
+            self.assertEqual(venue.markets(), {"fresh": {"active": True}})
+        self.assertEqual(calls, [{"reload": True}])
+
+    def test_snapshot_rejects_non_perpetual_instrument(self):
+        venue, now_ms = self._venue(2_000_000_000_000)
+        venue.client.market = lambda symbol: {"active": True, "spot": True}
+        with patch("onyx_quantx.exchanges.time.time", return_value=now_ms / 1000):
+            with self.assertRaisesRegex(ValueError, "not an active linear USDT perpetual"):
+                venue.snapshot("BTC/USDT")
 
 
 if __name__ == "__main__":

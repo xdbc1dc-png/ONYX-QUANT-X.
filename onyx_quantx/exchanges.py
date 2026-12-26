@@ -13,6 +13,7 @@ TIMEFRAME_MS = {
     "4h": 14_400_000,
     "1d": 86_400_000,
 }
+MARKET_METADATA_TTL_SECONDS = 300
 
 
 def _number(value, label, *, allow_zero=False):
@@ -40,6 +41,7 @@ class Venue:
             "options": {"defaultType": "swap"},
         })
         self._markets = None
+        self._markets_loaded_at = None
 
     def _call(self, method, *args, **kwargs):
         operation = getattr(self.client, method)
@@ -53,8 +55,17 @@ class Venue:
                 time.sleep(0.25 * (2 ** attempt))
 
     def markets(self):
-        if self._markets is None:
-            self._markets = self._call("load_markets")
+        now = time.monotonic()
+        if (
+            self._markets is None
+            or self._markets_loaded_at is None
+            or now - self._markets_loaded_at >= MARKET_METADATA_TTL_SECONDS
+        ):
+            reload = self._markets is not None
+            self._markets = self._call(
+                "load_markets", **({"reload": True} if reload else {})
+            )
+            self._markets_loaded_at = now
         return self._markets
 
     def perpetual_symbols(self):
@@ -62,7 +73,7 @@ class Venue:
         markets = self.markets()
         return sorted(
             symbol for symbol, market in markets.items()
-            if market.get("active") is not False
+            if market.get("active") is True
             and market.get("swap") is True
             and market.get("linear") is True
             and market.get("settle") == "USDT"
@@ -70,9 +81,14 @@ class Venue:
 
     def scan_perpetuals(self, min_quote_volume=1_000_000, max_spread_bps=20):
         """Rank liquid active contracts by 24-hour move and executable spread."""
-        if not math.isfinite(float(min_quote_volume)) or min_quote_volume < 0:
+        try:
+            min_quote_volume = float(min_quote_volume)
+            max_spread_bps = float(max_spread_bps)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("scan thresholds must be numeric") from exc
+        if not math.isfinite(min_quote_volume) or min_quote_volume < 0:
             raise ValueError("min_quote_volume must be finite and nonnegative")
-        if not math.isfinite(float(max_spread_bps)) or max_spread_bps <= 0:
+        if not math.isfinite(max_spread_bps) or max_spread_bps <= 0:
             raise ValueError("max_spread_bps must be finite and positive")
 
         symbols = self.perpetual_symbols()
@@ -118,6 +134,13 @@ class Venue:
         if timeframe not in TIMEFRAME_MS:
             raise ValueError("unsupported timeframe")
         market = self.client.market(symbol)
+        if not (
+            market.get("active") is True
+            and market.get("swap") is True
+            and market.get("linear") is True
+            and market.get("settle") == "USDT"
+        ):
+            raise ValueError("symbol is not an active linear USDT perpetual")
         ticker = self._call("fetch_ticker", symbol)
         book = self._call("fetch_order_book", symbol, limit=20)
         candles = self._call("fetch_ohlcv", symbol, timeframe, limit=limit)

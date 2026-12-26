@@ -20,7 +20,7 @@ COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
 def candle_frame(rows, timeframe):
-    """Discard the currently forming candle before calculating indicators."""
+    """Validate and return fresh, contiguous closed candles."""
     df = pd.DataFrame(rows, columns=COLUMNS)
     if df.empty:
         raise ValueError(f"No {timeframe} candles received")
@@ -29,20 +29,32 @@ def candle_frame(rows, timeframe):
 
     for column in COLUMNS:
         df[column] = pd.to_numeric(df[column], errors="coerce")
-    if df[COLUMNS].isna().any().any():
+    if df[COLUMNS].isna().any().any() or not df[COLUMNS].apply(
+        lambda column: column.map(lambda value: math.isfinite(float(value)))
+    ).all().all():
         raise ValueError(f"Malformed {timeframe} candles")
-    if not df["timestamp"].apply(lambda value: math.isfinite(float(value))).all():
-        raise ValueError(f"Invalid {timeframe} candle timestamps")
+    timestamps = df["timestamp"].astype(float)
+    if timestamps.duplicated().any() or not timestamps.is_monotonic_increasing:
+        raise ValueError(f"{timeframe} candle timestamps must be sorted and unique")
+    prices = df[["open", "high", "low", "close"]]
+    if (prices <= 0).any().any() or (df["volume"] < 0).any():
+        raise ValueError(f"Invalid {timeframe} candle prices or volume")
+    if (
+        (df["high"] < prices[["open", "low", "close"]].max(axis=1)).any()
+        or (df["low"] > prices[["open", "high", "close"]].min(axis=1)).any()
+    ):
+        raise ValueError(f"Invalid {timeframe} OHLC bounds")
 
-    df = df.sort_values("timestamp", kind="stable").drop_duplicates(
-        subset=["timestamp"], keep="last"
-    )
     now_ms = time.time() * 1000
     duration = TIMEFRAMES[timeframe]
-    df = df[df["timestamp"].astype(float).add(duration) <= now_ms]
-    df = df.dropna(subset=["open", "high", "low", "close", "volume"])
+    df = df[timestamps.add(duration) <= now_ms].reset_index(drop=True)
     if len(df) < 80:
         raise ValueError(f"Insufficient completed {timeframe} candles: {len(df)}")
+    closed_timestamps = df["timestamp"].astype(float)
+    if (closed_timestamps.diff().dropna() != duration).any():
+        raise ValueError(f"Missing or irregular {timeframe} candles")
+    if now_ms - (float(closed_timestamps.iloc[-1]) + duration) > 3 * duration:
+        raise ValueError(f"Stale {timeframe} candles")
     return df.reset_index(drop=True)
 
 
