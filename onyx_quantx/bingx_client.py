@@ -195,7 +195,13 @@ class BingXClient:
         )
 
     def _signed_parameters(self, parameters):
-        result = dict(parameters)
+        # Drop None values before signing: they are omitted from the URL by
+        # _encode_query, so signing them (e.g. "symbol=") makes BingX reject
+        # the signature. The signed set must equal the sent set.
+        result = {
+            key: value for key, value in dict(parameters).items()
+            if value is not None
+        }
         result["timestamp"] = int(self._clock() * 1000) + self._time_offset_ms
         result.setdefault("recvWindow", self.recv_window)
         canonical = self.canonical_parameters(result)
@@ -226,9 +232,8 @@ class BingXClient:
         except (TypeError, ValueError):
             return None
 
-    @staticmethod
     def _decode_response(
-        raw, status, headers, *, allow_unenveloped=False, allow_empty=False
+        self, raw, status, headers, *, allow_unenveloped=False, allow_empty=False
     ):
         if len(raw) > MAX_RESPONSE_BYTES:
             raise BingXAPIError("BingX response exceeded the size limit", status=status)
@@ -246,14 +251,18 @@ class BingXClient:
             ) from None
         if not isinstance(payload, dict):
             raise BingXAPIError("BingX response must be a JSON object", status=status)
+        safe_message = _safe_exchange_message(
+            payload.get("msg"), self.api_key, self.api_secret
+        )
         if not 200 <= status < 300:
             code = payload.get("code")
             raise BingXAPIError(
-                "BingX request failed",
+                safe_message
+                or "BingX request failed",
                 status=status,
                 code=_business_code(code),
                 retry_after=BingXClient._retry_after(headers),
-                exchange_message=payload.get("msg"),
+                exchange_message=safe_message,
             )
         if "code" not in payload:
             if allow_unenveloped:
@@ -264,11 +273,12 @@ class BingXClient:
         code = payload["code"]
         if isinstance(code, bool) or str(code) != "0":
             raise BingXAPIError(
-                "BingX business request failed",
+                safe_message
+                or "BingX business request failed",
                 status=status,
                 code=_business_code(code),
                 retry_after=BingXClient._retry_after(headers),
-                exchange_message=payload.get("msg"),
+                exchange_message=safe_message,
             )
         return payload
 
@@ -288,7 +298,7 @@ class BingXClient:
                 )
             except BingXAPIError as api_error:
                 raise BingXAPIError(
-                    "BingX request failed",
+                    str(api_error) or "BingX request failed",
                     status=api_error.status,
                     code=api_error.code,
                     retry_after=api_error.retry_after,
@@ -337,6 +347,20 @@ class BingXClient:
         attempts = 3 if retry_safe else 1
         for attempt in range(attempts):
             query_params = self._signed_parameters(params) if auth == "signed" else params
+            if auth == "signed":
+                # BingX (VST included) verifies the signature over the query
+                # string exactly as sent. Send parameters in the same
+                # canonical (sorted, raw-value) order that was signed, with
+                # signature last; otherwise verification fails with
+                # business code 100001.
+                ordered = {
+                    key: query_params[key]
+                    for key in sorted(query_params)
+                    if key != "signature"
+                }
+                if "signature" in query_params:
+                    ordered["signature"] = query_params["signature"]
+                query_params = ordered
             url = f"{self.base_url}{path}"
             query = self._encode_query(query_params)
             if query:

@@ -1,0 +1,28 @@
+[Unit]
+Description=ONYX QUANT-X BingX VST demo trading engine (LiveTradingEngine, DEMO)
+After=network-online.target
+Wants=network-online.target
+Conflicts=onyx-quantx-engine.service onyx-quantx.service
+
+[Service]
+Type=simple
+User=onyx
+Group=onyx
+WorkingDirectory=/opt/onyx-quantx/current
+EnvironmentFile=-/etc/onyx-quantx/credentials.env
+ExecStartPre=/opt/onyx-quantx/current/deploy/engine-preflight.sh
+ExecStart=/usr/bin/env TRADING_MODE=DEMO LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=true BINGX_DEMO_MODE=true BINGX_BASE_URL=https://open-api-vst.bingx.com ONYX_REQUIRE_EXISTING_DB=true ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx --service
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=78
+StartLimitIntervalSec=300
+StartLimitBurst=10
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/onyx-quantx
+
+[Install]
+WantedBy=multi-user.target

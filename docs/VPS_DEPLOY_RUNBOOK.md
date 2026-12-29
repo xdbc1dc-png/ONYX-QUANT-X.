@@ -1,0 +1,128 @@
+# ONYX QUANT-X — VPS Deploy Runbook (BingX VST Demo Activation)
+
+Status: prepared 2026-12-29. Fixes verified locally against live VST (read-only
+reconcile + engine cycle). **Not yet deployed to the VPS.** VST demo only —
+real-money trading stays disabled (`LIVE_TRADING_ENABLED=false` always).
+
+## What was broken (root causes, proven)
+
+1. **Signature mismatch (code 100001).** `BingXClient` signed the
+   alphabetically-sorted query string but sent it in insertion order. BingX
+   (VST included) verifies HMAC over the query string *as sent*, so every
+   signed request failed. It also signed `None` parameters (e.g. `symbol=`)
+   that are omitted from the URL.
+2. **Hidden diagnostics.** The client discarded BingX's business message, so
+   the VPS only ever showed a generic `BingXAPIError`.
+3. **Infinite startup sleep.** `LiveTradingEngine.run_forever()` slept forever
+   on any startup/reconcile failure, so systemd reported "active" while
+   trading was permanently blocked.
+4. **Wrong service mode.** The shipped `onyx-quantx-engine.service` forces
+   `TRADING_MODE=PAPER` with demo flags off — it can never run the DEMO engine.
+5. **VST open-orders shape.** VST returns `{"orders": [...]}`; `reconcile()`
+   expected a bare list and aborted.
+
+## Database: why GitHub is not the live database
+
+GitHub is a code/backup store, not a database server. The engine needs a
+local SQLite file with WAL locking, atomic transactions, and sub-second
+writes every ~30s cycle; committing that file to git would corrupt/lose
+updates, leak account history into a public repo, and cannot enforce
+single-instance locking. The repo `.gitignore` already excludes `*.db*` —
+keep it that way.
+
+Correct setup (already the project design):
+
+- **Live DB:** `/var/lib/onyx-quantx/active/onyx.db` on the VPS only.
+- **Backups:** `deploy/backup.sh` / the upgrade script's backup step writes
+  timestamped copies under `/var/backups/onyx-quantx/` on the VPS.
+- **Off-VPS copy (optional, encrypted):** copy a backup snapshot to a
+  *private* GitHub repo as an encrypted archive, or to GitHub Releases on a
+  private repo — never the raw `.db` in this public repo, and never while
+  the engine is writing (use the backup script's snapshot).
+
+## Deploy steps (on the VPS, as root)
+
+```bash
+# 0. Back up current state first (existing scripts do this; be explicit)
+sudo /opt/onyx-quantx/current/deploy/backup.sh || true
+ls -lh /var/backups/onyx-quantx/
+
+# 1. Pull the fixed release (use the existing release flow)
+cd /opt/onyx-quantx/current
+git fetch origin
+git log --oneline -3            # confirm the VST auth-fix commit is present
+# then deploy with the existing procedure, e.g.:
+sudo deploy/upgrade-release.sh <tag-or-commit> git@github.com:xdbc1dc-png/ONYX-QUANT-X..git
+# (or your usual install-release.sh path — do not overwrite the active DB)
+
+# 2. Credentials: ensure ONLY these names, file 600 root:root, never echo values
+sudo install -d -o root -g root -m 700 /etc/onyx-quantx
+sudoedit /etc/onyx-quantx/credentials.env
+#   BINGX_API_KEY=...            (the ONYX QUANT-X – VST & Perp key)
+#   BINGX_API_SECRET=...         (its secret — paste locally on the VPS only)
+sudo chown root:root /etc/onyx-quantx/credentials.env
+sudo chmod 600 /etc/onyx-quantx/credentials.env
+# verify names without printing values:
+cut -d= -f1 /etc/onyx-quantx/credentials.env
+
+# 3. Install the DEMO unit (replaces the PAPER-forcing unit for this service)
+sudo cp deploy/systemd/onyx-quantx-engine-demo.service /etc/systemd/system/onyx-quantx-engine.service
+sudo systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/onyx-quantx-engine.service || true
+
+# 4. Preflight, then start
+sudo systemctl stop onyx-quantx-engine.service || true
+sudo deploy/engine-preflight.sh
+sudo systemctl enable --now onyx-quantx-engine.service
+sudo journalctl -u onyx-quantx-engine.service -f
+```
+
+Expected logs: startup attempts log `AUTHENTICATION_BLOCKED` with business
+code only on failure; on success the engine reconciles (100 VST snapshot)
+and waits for an operator START. **The service showing `active` is not
+proof of trading** — check the dashboard/health state.
+
+## Operator START (required, by design)
+
+A fresh/restarted engine defaults to `STOPPED` and refuses START until
+reconciliation is fresh (`READY` health, <30s old). Use the dashboard
+START control (authenticated) — do not edit the DB by hand. On the first
+RUNNING cycle the engine will still halt with
+`Demo entry disabled: risk and protection lifecycle not verified`
+(`DEMO_ENTRY_VERIFIED=False`) until Gate 3 (below) is genuinely verified.
+That halt is the safety system working, not a bug.
+
+## Completion gates (Master Spec §30)
+
+| Gate | Status after this deploy |
+| --- | --- |
+| 1 Infrastructure | PASS once preflight + unit + logs verified on VPS |
+| 2 Exchange connectivity | PASS — proven locally vs live VST (balance/positions/orders/market data); re-confirm on VPS |
+| 3 Demo execution | NOT TESTED — needs a strategy-generated signal completing entry→protection→closure; do not force `DEMO_ENTRY_VERIFIED` |
+| 4 Automatic recovery | PARTIAL — bounded backoff + systemd restart added; interruption/reboot test still required |
+| 5 Extended operation | NOT TESTED — 24h observation (§32) still required |
+
+## Rollback
+
+```bash
+sudo systemctl stop onyx-quantx-engine.service
+# restore previous release with the existing rollback script:
+sudo deploy/rollback-release.sh <previous-release>
+sudo systemctl start onyx-quantx-engine.service
+```
+
+Never delete or replace `/var/lib/onyx-quantx/active/onyx.db` as a shortcut;
+restore from `/var/backups/onyx-quantx/` only via the restore script.
+
+## 2026-12-29 local verification (sandbox, live VST read-only)
+
+- Test suite: 185 passed, 10 skipped.
+- `bingx_preflight.check_demo`: connectivity/auth/market/account OK
+  (`futures_trading_permission: NOT_VERIFIED` until Gate 3).
+- Engine `reconcile()` against VST: PASS (100.0000 VST equity/available
+  margin, 0 positions, 0 open orders). Operator START accepted after READY
+  health; first cycle correctly halted at `DEMO_ENTRY_VERIFIED=False`.
+- Live database location: VPS `/var/lib/onyx-quantx/active/onyx.db`
+  (created/checked by `deploy/engine-preflight.sh` -> `deploy/database.py
+  startup`). GitHub stores code only; never commit the raw DB (see
+  `.gitignore`). Off-VPS backups: encrypted snapshots only.

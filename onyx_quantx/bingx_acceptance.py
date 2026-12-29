@@ -108,8 +108,15 @@ def _wait_for_order(gateway, client, order_id, symbol, deadline):
 
 
 def _open_orders(client, symbol):
-    return _rows(client.open_orders(symbol=symbol, currency="VST"),
-                 "open orders")
+    payload = client.open_orders(symbol=symbol, currency="VST")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, dict):  # VST shape: {"orders": [...]}
+        data = data.get("orders")
+    if not isinstance(data, list) or any(
+        not isinstance(row, dict) for row in data
+    ):
+        raise ValueError("open orders response is invalid")
+    return data
 
 
 def _positions(client, symbol):
@@ -222,11 +229,15 @@ def run_demo_acceptance(
         contract_min_notional = _decimal(
             contract.get("tradeMinUSDT"), "minimum contract notional"
         )
-        max_long_leverage = _decimal(
-            contract.get("maxLongLeverage"), "maximum long leverage"
+        # VST contract payloads omit maxLong/ShortLeverage; treat as
+        # unbounded here — execution-time leverage readback enforces limits.
+        max_long_leverage = (
+            _decimal(contract["maxLongLeverage"], "maximum long leverage")
+            if contract.get("maxLongLeverage") is not None else None
         )
-        max_short_leverage = _decimal(
-            contract.get("maxShortLeverage"), "maximum short leverage"
+        max_short_leverage = (
+            _decimal(contract["maxShortLeverage"], "maximum short leverage")
+            if contract.get("maxShortLeverage") is not None else None
         )
         rules_data = client.trading_rules(symbol).get("data")
         if not isinstance(rules_data, dict):
@@ -335,7 +346,7 @@ def run_demo_acceptance(
             ("LONG", max_long_leverage),
             ("SHORT", max_short_leverage),
         ):
-            if Decimal(leverage) > side_maximum:
+            if side_maximum is not None and Decimal(leverage) > side_maximum:
                 raise ValueError(f"requested leverage exceeds {side.lower()} contract maximum")
             value_capacity = leverage_readback.get(f"available{side.title()}Val")
             quantity_capacity = leverage_readback.get(f"available{side.title()}Vol")

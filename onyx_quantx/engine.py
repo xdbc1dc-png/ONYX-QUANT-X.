@@ -41,6 +41,21 @@ LIVE_ENTRY_VERIFIED = False
 DEMO_ENTRY_VERIFIED = False
 
 
+def _order_rows(data):
+    """Normalize BingX open-orders data to a list of order dicts.
+
+    Production returns a bare list; the VST demo endpoint returns
+    ``{"orders": [...]}``. Accept both, reject anything else.
+    """
+    if isinstance(data, dict):
+        data = data.get("orders")
+    if not isinstance(data, list) or any(
+        not isinstance(row, dict) for row in data
+    ):
+        return None
+    return data
+
+
 def candle_frame(rows, timeframe):
     """Validate and return fresh, contiguous closed candles."""
     df = pd.DataFrame(rows, columns=COLUMNS)
@@ -407,7 +422,7 @@ class LiveTradingEngine:
 
         balance_data = balance_payload.get("data")
         position_data = positions_payload.get("data")
-        order_data = orders_payload.get("data")
+        order_data = _order_rows(orders_payload.get("data"))
         contract_data = contracts_payload.get("data")
         if not isinstance(balance_data, list):
             raise RuntimeError("BingX account balance response is unavailable")
@@ -1627,7 +1642,7 @@ class LiveTradingEngine:
                         position_payload if isinstance(position_payload, list) else []
                     )
                     open_orders = (
-                        open_payload if isinstance(open_payload, list) else []
+                        _order_rows(open_payload) or []
                     )
                     matching_positions = [
                         position for position in positions
@@ -1885,10 +1900,12 @@ class LiveTradingEngine:
         }
 
         def read_orders():
-            orders = self.client.open_orders(currency=getattr(self,"currency","USDT")).get("data")
-            if not isinstance(orders, list) or not all(
-                isinstance(order, dict) for order in orders
-            ):
+            orders = _order_rows(
+                self.client.open_orders(
+                    currency=getattr(self, "currency", "USDT")
+                ).get("data")
+            )
+            if orders is None:
                 raise ValueError("STOP open orders unavailable")
             return orders
 

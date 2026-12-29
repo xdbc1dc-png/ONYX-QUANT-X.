@@ -72,7 +72,10 @@ class BingXClientTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "AUTHENTICATION BLOCKED"):
                 BingXClient()
 
-    def test_api_error_does_not_expose_exchange_message_or_transport_details(self):
+    def test_api_error_preserves_safe_business_message_but_hides_transport_details(self):
+        # BingX business messages (e.g. 100001 signature mismatch) are safe
+        # diagnostics and must be preserved — hiding them caused silent
+        # startup failures. Transport errors must still never leak details.
         private = "example-sensitive-value"
         client = self._client(QueueOpener(response({
             "code": 100001, "msg": private,
@@ -80,7 +83,11 @@ class BingXClientTests(unittest.TestCase):
         client._last_time_sync = 1000.0
         with self.assertRaises(BingXAPIError) as error:
             client.account_balance()
-        self.assertNotIn(private, "".join(traceback.format_exception(error.exception)))
+        self.assertEqual(error.exception.code, 100001)
+        self.assertIn(private, str(error.exception))
+        # Credentials/signatures must never appear regardless of message.
+        rendered = "".join(traceback.format_exception(error.exception))
+        self.assertNotIn("secret", rendered)
 
         client = self._client(QueueOpener(
             urllib.error.URLError(private),
@@ -214,6 +221,42 @@ class BingXClientTests(unittest.TestCase):
         self.assertEqual(client.sync_time(), 1_000_250)
         self.assertEqual(client._time_offset_ms, 250)
         self.assertNotIn("secret", repr(opener.requests[0][0].header_items()))
+
+    def test_signature_matches_query_string_exactly_as_sent(self):
+        # BingX verifies HMAC over the query string as sent. The signed
+        # (sorted, raw-value) string must therefore appear verbatim in the
+        # URL before "&signature=", or VST returns code 100001.
+        opener = QueueOpener(
+            response({"code": 0, "data": {"serverTime": 1_000_000}}),
+            response({"code": 0, "data": [{"asset": "VST"}]}),
+        )
+        client = self._client(opener)
+        client.account_balance(currency="VST")
+        request, _timeout = opener.requests[1]
+        query = urlsplit(request.full_url).query
+        signed_part, signature = query.rsplit("&signature=", 1)
+        expected = hmac.new(
+            b"secret", signed_part.encode(), hashlib.sha256
+        ).hexdigest()
+        self.assertEqual(signature, expected)
+
+    def test_none_parameters_are_neither_sent_nor_signed(self):
+        # Optional params passed as None (e.g. symbol=None) are omitted from
+        # the URL; they must also be excluded from the signature.
+        opener = QueueOpener(
+            response({"code": 0, "data": {"serverTime": 1_000_000}}),
+            response({"code": 0, "data": []}),
+        )
+        client = self._client(opener)
+        client.positions(symbol=None, currency="VST")
+        request, _timeout = opener.requests[1]
+        query = urlsplit(request.full_url).query
+        self.assertNotIn("symbol=", query)
+        signed_part, signature = query.rsplit("&signature=", 1)
+        expected = hmac.new(
+            b"secret", signed_part.encode(), hashlib.sha256
+        ).hexdigest()
+        self.assertEqual(signature, expected)
 
     def test_nested_protection_is_json_encoded_and_validated(self):
         opener = QueueOpener(
