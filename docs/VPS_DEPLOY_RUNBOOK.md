@@ -162,3 +162,50 @@ and pointer activation. Fixes in `deploy/service-control.sh` /
 To resume: deploy the fixed release (commit containing these fixes) with
 the same command. The staged `e427af3` checkout does not need rebuilding;
 the upgrade script re-fetches the requested commit.
+
+## Direct VPS dashboard access (no Termux tunnel)
+
+The mobile app connects straight to this VPS — no SSH tunnel/Termux needed.
+One-time VPS setup (do this once, after deploying a release that contains
+`DASHBOARD_TOKEN` cookie login in `onyx_quantx/dashboard.py`):
+
+```bash
+# 1. Generate a long dashboard token and store it (never commit it):
+TOKEN=$(openssl rand -hex 32)
+sudo bash -c "grep -q '^DASHBOARD_TOKEN=' /etc/onyx-quantx/credentials.env \
+  && sed -i \"s/^DASHBOARD_TOKEN=.*/DASHBOARD_TOKEN=$TOKEN/\" /etc/onyx-quantx/credentials.env \
+  || echo \"DASHBOARD_TOKEN=$TOKEN\" >> /etc/onyx-quantx/credentials.env"
+sudo chmod 600 /etc/onyx-quantx/credentials.env
+#    ^^^ NOTE the printed value: paste it into the app's "Dashboard access token" box.
+#    (It is only echoed by `openssl rand` into $TOKEN; re-print safely with:
+#     sudo grep '^DASHBOARD_TOKEN=' /etc/onyx-quantx/credentials.env)
+
+# 2. Open the dashboard port in the firewall (dashboard port, default 8765):
+sudo ufw allow 8765/tcp   # or: sudo ufw allow <DASHBOARD_PORT>/tcp
+
+# 3. Install the updated unit (binds 0.0.0.0, reads DASHBOARD_TOKEN) and restart:
+sudo install -m 644 /opt/onyx-quantx/current/deploy/systemd/onyx-quantx-dashboard.service \
+  /etc/systemd/system/onyx-quantx-dashboard.service
+sudo systemctl daemon-reload
+sudo systemctl restart onyx-quantx-dashboard.service
+sudo systemctl status onyx-quantx-dashboard.service
+```
+
+App settings (Connection screen):
+- Protocol: `http` (or `https` if a reverse proxy is added later)
+- VPS address: this server's public IP/hostname (e.g. `169.58.252.19`)
+- Port: `8765` (must match `DASHBOARD_PORT` if changed)
+- Dashboard access token: the `DASHBOARD_TOKEN` value above (≥32 chars).
+  The app opens `http(s)://<host>:<port>/?token=<token>`; the dashboard
+  replies with an HttpOnly cookie + redirect to `/`, so the token never
+  stays in the address bar and the dashboard's own API calls work.
+
+Security notes:
+- Plain `http://` over the internet exposes the token once in the login URL
+  and the session cookie in cleartext. Use this only as a stepping stone:
+  put an HTTPS reverse proxy (e.g. Caddy/nginx + TLS) in front of 8765 and
+  switch the app Protocol to `https` (port 443) — the token flow is identical.
+- Never paste BingX API keys or the SSH private key into the app. Only the
+  dashboard token belongs there.
+- The trading engine is untouched by this change and keeps running on the
+  VPS independently of the phone/app/dashboard.
