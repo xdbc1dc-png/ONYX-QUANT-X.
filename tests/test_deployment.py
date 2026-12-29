@@ -188,7 +188,7 @@ class ServiceConfigurationTests(unittest.TestCase):
         self.assertIn("User=onyx\n", engine)
         self.assertIn("User=onyx-dashboard\n", dashboard)
         self.assertIn("Group=onyx\n", dashboard)
-        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", dashboard)
+        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/dashboard.env", dashboard)
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
         self.assertIn("ExecStartPre=", engine)
         self.assertIn("Restart=on-failure", engine)

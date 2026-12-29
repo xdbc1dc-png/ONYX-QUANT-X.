@@ -10,7 +10,7 @@ Type=simple
 User=onyx-dashboard
 Group=onyx
 WorkingDirectory=/opt/onyx-quantx/current
-EnvironmentFile=-/etc/onyx-quantx/credentials.env
+EnvironmentFile=-/etc/onyx-quantx/dashboard.env
 UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET BINGX_API_PASSWORD
 ExecStartPre=/opt/onyx-quantx/current/deploy/dashboard-preflight.sh
 ExecStart=/usr/bin/env TRADING_MODE=DEMO LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=true BINGX_DEMO_MODE=true BINGX_BASE_URL=https://open-api-vst.bingx.com ONYX_REQUIRE_EXISTING_DB=true ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db DASHBOARD_HOST=0.0.0.0 /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx.dashboard
