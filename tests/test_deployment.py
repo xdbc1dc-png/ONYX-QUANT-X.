@@ -298,10 +298,19 @@ class UpgradeScriptTests(unittest.TestCase):
         }
         self._command("systemctl", """#!/bin/bash
 echo "systemctl $*" >> "$LOG"
+if [[ "$1" == stop && -n "${FAKE_STOPPED_MARKER:-}" ]]; then
+  touch "$FAKE_STOPPED_MARKER"
+fi
 if [[ "$1" == show ]]; then
   case "$3" in
     --property=LoadState) echo loaded ;;
-    --property=ActiveState) echo "${FAKE_ACTIVE_STATE:-inactive}" ;;
+    --property=ActiveState)
+      if [[ -n "${FAKE_ACTIVE_STATE_UNTIL_STOP:-}" &&
+            ! -e "${FAKE_STOPPED_MARKER:-}" ]]; then
+        echo "$FAKE_ACTIVE_STATE_UNTIL_STOP"
+      else
+        echo "${FAKE_ACTIVE_STATE:-inactive}"
+      fi ;;
     --property=MainPID) echo 0 ;;
     --property=TasksCurrent) echo "${FAKE_TASKS_CURRENT:-0}" ;;
   esac
@@ -487,6 +496,42 @@ exec "$REAL_PYTHON" "$@"
         self.assertIn("tasks 1", result.stderr)
         self.assertFalse((self.root / "backups").exists())
         self.assertFalse((self.root / "state").exists())
+
+    def test_unavailable_task_count_with_no_process_is_accepted(self):
+        # Regression (2026-12-29 VPS failure): systemd returns "[not set]"
+        # for TasksCurrent on units without cgroup accounting. With the
+        # service inactive and MainPID 0 that must not abort deployment.
+        result = self._run(
+            "upgrade-release.sh", "release-v1", "fixture",
+            FAKE_TASKS_CURRENT="[not set]",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "state/active/onyx.db").exists())
+
+    def test_aborted_deployment_restarts_previously_active_services(self):
+        # Regression: a mid-deployment abort previously left services that
+        # were running before the upgrade silently stopped.
+        result = self._run(
+            "upgrade-release.sh", "release-v1", "fixture",
+            FAIL_MIGRATION="1",
+            FAKE_ACTIVE_STATE_UNTIL_STOP="active",
+            FAKE_STOPPED_MARKER=str(self.root / "stopped-once"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        lines = self.log.read_text().splitlines()
+        self.assertIn("systemctl start onyx-quantx-engine.service", lines)
+        self.assertIn("systemctl start onyx-quantx-dashboard.service", lines)
+
+    def test_successful_deployment_installs_demo_unit_and_stays_stopped(self):
+        result = self._run("upgrade-release.sh", "release-v1", "fixture")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = (self.root / "units/onyx-quantx-engine.service").read_text()
+        self.assertIn("TRADING_MODE=DEMO", installed)
+        self.assertIn("LIVE_TRADING_ENABLED=false", installed)
+        self.assertIn("BINGX_BASE_URL=https://open-api-vst.bingx.com", installed)
+        self.assertNotIn("TRADING_MODE=PAPER", installed)
+        lines = self.log.read_text().splitlines()
+        self.assertFalse(any(line.startswith("systemctl start") for line in lines))
 
     def test_failed_migration_leaves_previous_release_and_database_untouched(self):
         result = self._run(

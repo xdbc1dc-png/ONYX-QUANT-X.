@@ -29,6 +29,25 @@ done
 
 # Both v0.5 and newer service names must be stopped before touching state.
 source "$SCRIPT_DIR/service-control.sh"
+
+# Remember which services were running so an aborted deployment can put
+# them back instead of leaving the host silently stopped. The trap is
+# disarmed only after pointer activation succeeds; on success the new
+# release is deliberately left installed-but-stopped (see end of script).
+DEPLOYMENT_COMPLETE=false
+restore_services_on_abort() {
+  local status=$?
+  trap - EXIT
+  if [[ "$DEPLOYMENT_COMPLETE" != true && "$status" -ne 0 ]]; then
+    echo "Deployment aborted (exit $status); restoring previously active services" >&2
+    if ! restore_onyx_service_state; then
+      echo "WARNING: could not restore all previously active services; inspect manually" >&2
+    fi
+  fi
+  exit "$status"
+}
+trap restore_services_on_abort EXIT
+capture_onyx_service_state
 stop_onyx_services
 
 if [[ -L "$PREFIX/current" ]]; then
@@ -127,7 +146,9 @@ git -C "$RELEASE/source" checkout --quiet --detach FETCH_HEAD
 git -C "$RELEASE/source" rev-parse --verify "HEAD^{commit}" >/dev/null
 for file in upgrade-release.sh service-control.sh database.py \
             engine-preflight.sh dashboard-preflight.sh \
-            systemd/onyx-quantx-engine.service systemd/onyx-quantx-dashboard.service; do
+            systemd/onyx-quantx-engine.service \
+            systemd/onyx-quantx-engine-demo.service \
+            systemd/onyx-quantx-dashboard.service; do
   cmp -s "$SCRIPT_DIR/$file" "$RELEASE/source/deploy/$file" || {
     echo "Deployment scripts differ from requested release: $file" >&2; exit 1;
   }
@@ -147,9 +168,14 @@ chown onyx:onyx "$DATA_DIR" "$DATA_DIR/onyx.db"
 chmod 660 "$DATA_DIR/onyx.db"
 
 # Install disarmed units only after successful backup and migration. Never start.
+# This deployment targets the BingX VST demo engine, so the DEMO unit is
+# installed as onyx-quantx-engine.service. Installing the PAPER-forcing
+# unit here would silently leave the wrong mode configured (the old
+# runbook's manual copy step). The PAPER unit stays in the repo for
+# reference/rollback review but is not installed by this procedure.
 verify_onyx_services_stopped
 python3 "$SCRIPT_DIR/database.py" compare "$SOURCE" "$BACKUP"
-install -m 644 "$RELEASE/source/deploy/systemd/onyx-quantx-engine.service" \
+install -m 644 "$RELEASE/source/deploy/systemd/onyx-quantx-engine-demo.service" \
   "$UNIT_DIR/onyx-quantx-engine.service"
 install -m 644 "$RELEASE/source/deploy/systemd/onyx-quantx-dashboard.service" \
   "$UNIT_DIR/onyx-quantx-dashboard.service"
@@ -215,5 +241,7 @@ if ! replace_link "$PREFIX/current" "$RELEASE/source" ||
   fi
   exit 1
 fi
+DEPLOYMENT_COMPLETE=true
 echo "Verified backup: $BACKUP"
 echo "Release installed with services stopped; database: $STATE/active/onyx.db"
+echo "Installed DEMO/VST engine unit as onyx-quantx-engine.service (LIVE_TRADING_ENABLED=false)"

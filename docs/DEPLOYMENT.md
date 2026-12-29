@@ -41,11 +41,14 @@ manage protection, so it is never blindly replayed by the startup retry loop.
 Diagnostic events contain the request method, endpoint, HTTP and BingX codes,
 sanitized exchange message, phase and time-sync status, but never signed URLs.
 
-The checked-in unit remains PAPER-only. A separately managed VST unit must
-preserve these restart settings and explicitly enforce DEMO mode with live
-trading disabled. Do not overwrite an existing unit or VPS source changes
-without reviewing them. On restart a fresh START is still required; demo entry
-remains disabled until its exchange lifecycle is independently verified.
+The checked-in PAPER unit remains PAPER-only. The upgrade script installs
+`onyx-quantx-engine-demo.service` AS `onyx-quantx-engine.service` for the
+VST demo deployment, preserving these restart settings and explicitly
+enforcing DEMO mode with live trading disabled; it verifies the DEMO unit
+against the staged release before installing. Do not overwrite an existing
+unit or VPS source changes without reviewing them. On restart a fresh
+START is still required; demo entry remains disabled until its exchange
+lifecycle is independently verified.
 
 ## Upgrade
 
@@ -61,12 +64,17 @@ sudo ./deploy/upgrade-release.sh <reviewed-tag-or-commit> <repository-url>
 initialize a missing database. The script stops and verifies the legacy and
 new service names, plus any obsolete demo-check service, before touching state.
 Verification requires each unit to be inactive with MainPID zero and no
-remaining cgroup tasks. It creates a SQLite online
+remaining cgroup tasks; a systemd `[not set]` TasksCurrent (no cgroup
+accounting) is accepted only together with inactive + MainPID 0. Services
+active before deployment are recorded and restarted if deployment aborts;
+a successful deployment still leaves services stopped and disabled. It
+creates a SQLite online
 backup, checks integrity, expected schema and complete row inventories, then
 creates and validates dedicated `onyx` and `onyx-dashboard` system users and
 the `onyx` group. It fetches the
 specified release, verifies its deployment scripts match the executing
-checkout, builds its own virtualenv, and migrates a *separate copy* of the
+checkout (including the DEMO engine unit), builds its own virtualenv, and
+migrates a *separate copy* of the
 verified backup. Existing tables and records must remain unchanged. Before
 activation, it rechecks the services and compares the source with the backup.
 The legacy database and its sidecars are not overwritten or chowned.
