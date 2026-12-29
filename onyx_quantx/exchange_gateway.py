@@ -157,9 +157,12 @@ class LiveExchangeGateway:
             )
         return self._call("set_margin_mode", margin_mode, symbol)
 
-    def submit_market_order(self, symbol, side, quantity, client_order_id=None):
+    def submit_market_order(
+        self, symbol, side, quantity, client_order_id=None, *, position_side="BOTH"
+    ):
         return self.submit_order(
-            symbol, "market", side, quantity, None, client_order_id
+            symbol, "market", side, quantity, None, client_order_id,
+            position_side=position_side,
         )
 
     def submit_limit_order(self, symbol, side, quantity, price,

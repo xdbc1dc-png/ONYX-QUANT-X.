@@ -396,6 +396,7 @@ def run_demo_acceptance(
             # Never submit the next side until this side is closed and reconciled.
             submitted = gateway.submit_market_order(
                 symbol, order_side, str(qty), entry_id,
+                position_side=position_side,
             )
             exchange_id = submitted.get("orderId")
             if not exchange_id or submitted.get("state") in {"UNKNOWN", "REJECTED"}:
