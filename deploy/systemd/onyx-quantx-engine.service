@@ -1,5 +1,5 @@
 [Unit]
-Description=ONYX QUANT-X paper trading engine
+Description=ONYX QUANT-X BingX VST demo trading engine
 After=network-online.target
 Wants=network-online.target
 Before=onyx-quantx.service
@@ -12,7 +12,7 @@ Group=onyx
 WorkingDirectory=/opt/onyx-quantx/current
 EnvironmentFile=-/etc/onyx-quantx/credentials.env
 ExecStartPre=/opt/onyx-quantx/current/deploy/engine-preflight.sh
-ExecStart=/usr/bin/env TRADING_MODE=PAPER LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=false BINGX_DEMO_MODE=false ONYX_REQUIRE_EXISTING_DB=true ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx --service
+ExecStart=/usr/bin/env TRADING_MODE=DEMO LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=true BINGX_DEMO_MODE=true BINGX_BASE_URL=https://open-api-vst.bingx.com ONYX_REQUIRE_EXISTING_DB=true ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx --service
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=78

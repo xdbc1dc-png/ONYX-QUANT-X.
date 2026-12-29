@@ -68,6 +68,16 @@ class ExchangeStateStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "stale"):
             self.store.request_operating_state("RUNNING")
 
+    def test_live_start_accepts_fresh_stopped_health(self):
+        self.store.record_engine_health(
+            "STOPPED",
+            exchange="DEMO_VST",
+            market_data="HEALTHY",
+            reconciled=True,
+        )
+        state = self.store.request_operating_state("RUNNING")
+        self.assertEqual(state["desired_state"], "RUNNING")
+
     def test_order_state_transition_is_persisted(self):
         self.store.create_order(
             "onyx-2", "ETH/USDT:USDT", "sell", "limit", "0.1", "3000"

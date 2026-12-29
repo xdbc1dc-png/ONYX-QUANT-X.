@@ -29,11 +29,11 @@ for attempt in range(10):
         with urllib.request.urlopen(request, timeout=2) as response:
             data = json.load(response)
         state = data.get("operating_state", {}).get("desired_state")
-        if (data.get("mode") != "PAPER"
-                or data.get("live_trading_enabled") is not False
+        if (data.get("mode") != "DEMO"
+                or data.get("live_trading_enabled") is not True
                 or state not in ("STOPPED", "RUNNING")
                 or (sys.argv[1:] and state != "STOPPED")):
-            raise SystemExit("Dashboard PAPER state verification failed")
+            raise SystemExit("Dashboard VST DEMO state verification failed")
         break
     except (OSError, ValueError):
         if attempt == 9:
