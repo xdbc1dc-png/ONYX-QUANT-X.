@@ -1,9 +1,11 @@
 import argparse
 import json
+import sys
 
 import pandas as pd
 
 from .backtest import backtest
+from .bingx_client import BingXCredentialsMissing
 from .config import CFG
 from .engine import LiveTradingEngine, PaperTradingEngine
 from .strategies import momentum
@@ -31,14 +33,25 @@ def main():
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     if CFG.mode in {"LIVE", "DEMO"}:
-        engine = LiveTradingEngine(args.venue, symbols)
+        try:
+            engine = LiveTradingEngine(args.venue, symbols)
+        except BingXCredentialsMissing:
+            print(json.dumps({
+                "mode": CFG.mode,
+                "status": "AUTHENTICATION_BLOCKED",
+                "phase": "configuration",
+                "reason": "BingX credentials are missing",
+            }), file=sys.stderr, flush=True)
+            raise SystemExit(78) from None
     else:
         engine = PaperTradingEngine(args.venue, symbols)
 
     if args.once:
         print(json.dumps(engine.run_once(), indent=2, default=str))
     elif args.service:
-        engine.run_forever(args.interval)
+        result = engine.run_forever(args.interval)
+        if result is not None:
+            raise SystemExit(result)
     else:
         parser.error("specify --once or --service")
 

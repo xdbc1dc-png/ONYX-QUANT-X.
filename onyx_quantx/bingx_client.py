@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -52,12 +53,46 @@ class BingXError(RuntimeError):
     """Base exception for BingX HTTP and business errors."""
 
 
+class BingXCredentialsMissing(BingXError):
+    """Required server-side credentials were not configured."""
+
+
 class BingXAPIError(BingXError):
-    def __init__(self, message, *, status=None, code=None, retry_after=None):
+    def __init__(
+        self, message, *, status=None, code=None, retry_after=None,
+        exchange_message=None, path=None, method=None,
+    ):
         super().__init__(message)
         self.status = status
         self.code = code
         self.retry_after = retry_after
+        self.exchange_message = exchange_message
+        self.path = path
+        self.method = method
+
+
+def _safe_exchange_message(message, *credentials):
+    if not isinstance(message, str):
+        return None
+    message = redact_credentials(message, *credentials)
+    message = re.sub(r"https?://\S+", "[REDACTED URL]", message, flags=re.IGNORECASE)
+    message = re.sub(
+        r"(?i)\b(?:signature|api[_-]?key|secret)\s*[:=]\s*\S+",
+        "[REDACTED FIELD]", message,
+    )
+    message = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[REDACTED TOKEN]", message)
+    message = re.sub(r"\b\d{6,}\b", "[REDACTED NUMBER]", message)
+    return "".join(ch if ch.isprintable() else " " for ch in message)[:256]
+
+
+def _business_code(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,12}", value):
+        return int(value)
+    return None
 
 
 class BingXOutcomeUnknown(BingXError):
@@ -90,8 +125,8 @@ class BingXClient:
             api_secret if api_secret is not None else os.getenv("BINGX_API_SECRET", "")
         )
         if not self.api_key.strip() or not self.api_secret.strip():
-            raise RuntimeError(
-                "LIVE CONFIGURED — AUTHENTICATION BLOCKED: "
+            raise BingXCredentialsMissing(
+                "BINGX CONFIGURED — AUTHENTICATION BLOCKED: "
                 "BINGX_API_KEY and BINGX_API_SECRET are required"
             )
         configured_url = base_url or os.getenv(
@@ -186,7 +221,8 @@ class BingXClient:
     def _retry_after(headers):
         value = headers.get("Retry-After") if headers else None
         try:
-            return max(0.0, float(value)) if value is not None else None
+            delay = float(value) if value is not None else None
+            return max(0.0, delay) if delay is not None and math.isfinite(delay) else None
         except (TypeError, ValueError):
             return None
 
@@ -215,8 +251,9 @@ class BingXClient:
             raise BingXAPIError(
                 "BingX request failed",
                 status=status,
-                code=code if isinstance(code, int) and not isinstance(code, bool) else None,
+                code=_business_code(code),
                 retry_after=BingXClient._retry_after(headers),
+                exchange_message=payload.get("msg"),
             )
         if "code" not in payload:
             if allow_unenveloped:
@@ -229,8 +266,9 @@ class BingXClient:
             raise BingXAPIError(
                 "BingX business request failed",
                 status=status,
-                code=code if isinstance(code, int) and not isinstance(code, bool) else None,
+                code=_business_code(code),
                 retry_after=BingXClient._retry_after(headers),
+                exchange_message=payload.get("msg"),
             )
         return payload
 
@@ -254,6 +292,7 @@ class BingXClient:
                     status=api_error.status,
                     code=api_error.code,
                     retry_after=api_error.retry_after,
+                    exchange_message=api_error.exchange_message,
                 ) from None
         with response:
             status = response.status
@@ -288,30 +327,25 @@ class BingXClient:
         retry_safe = method == "GET" if retry_safe is None else retry_safe
         if retry_safe and method != "GET":
             raise ValueError("only GET requests may be retried")
-        params = dict(parameters or {})
+        params = {key: value for key, value in (parameters or {}).items() if value is not None}
         if auth == "signed":
             if self._last_time_sync == 0 or self._clock() - self._last_time_sync > 300:
                 self.sync_time()
-            params = self._signed_parameters(params)
         elif "timestamp" in params and "signature" in params:
             raise ValueError("unsigned requests cannot include a signature")
 
-        if "signature" in params:
-            signature = params.pop("signature")
-            query_params = {**params, "signature": signature}
-        else:
-            query_params = params
-        url = f"{self.base_url}{path}"
-        query = self._encode_query(query_params)
-        if query:
-            url = f"{url}?{query}"
-        request = urllib.request.Request(
-            url,
-            method=method,
-            headers=self._headers(auth),
-        )
         attempts = 3 if retry_safe else 1
         for attempt in range(attempts):
+            query_params = self._signed_parameters(params) if auth == "signed" else params
+            url = f"{self.base_url}{path}"
+            query = self._encode_query(query_params)
+            if query:
+                url = f"{url}?{query}"
+            request = urllib.request.Request(
+                url,
+                method=method,
+                headers=self._headers(auth),
+            )
             started = self._clock()
             try:
                 payload = self._read_once(
@@ -327,6 +361,13 @@ class BingXClient:
                 )
                 return redact_credentials(payload, self.api_key, self.api_secret)
             except BingXAPIError as exc:
+                exc.exchange_message = _safe_exchange_message(
+                    exc.exchange_message, self.api_key, self.api_secret,
+                )
+                exc.path = (
+                    path if re.fullmatch(r"/openApi/[A-Za-z0-9/_-]+", path) else None
+                )
+                exc.method = method
                 if method != "GET" and (
                     exc.status is None
                     or exc.status >= 500
@@ -349,7 +390,10 @@ class BingXClient:
                     raise
                 delay = exc.retry_after
                 if delay is None:
-                    delay = self._jitter(0.2, min(2.0, 0.2 * (2**attempt)))
+                    delay = (
+                        300 if exc.code == 100410
+                        else self._jitter(0.2, min(2.0, 0.2 * (2**attempt)))
+                    )
                 if delay > 30:
                     raise
                 self._sleep(delay)

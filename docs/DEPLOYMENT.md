@@ -31,6 +31,22 @@ liquidating preserved paper positions, except that an already requested STOP
 continues its flattening policy. An explicit fresh START is needed for paper
 scanning. The services are installed **disabled and stopped**.
 
+For the exchange engine, startup first performs a read-only server-time and
+account probe. Temporary failures receive up to three attempts with bounded
+backoff; rate-limit cooldowns are respected. Exhausted transient failures exit
+with status 75 so systemd can restart the process. Authentication or
+reconciliation failures that need investigation exit with status 78; the
+provided unit does not automatically restart that exit. Reconciliation may
+manage protection, so it is never blindly replayed by the startup retry loop.
+Diagnostic events contain the request method, endpoint, HTTP and BingX codes,
+sanitized exchange message, phase and time-sync status, but never signed URLs.
+
+The checked-in unit remains PAPER-only. A separately managed VST unit must
+preserve these restart settings and explicitly enforce DEMO mode with live
+trading disabled. Do not overwrite an existing unit or VPS source changes
+without reviewing them. On restart a fresh START is still required; demo entry
+remains disabled until its exchange lifecycle is independently verified.
+
 ## Upgrade
 
 Provision Git, curl, Python 3, its venv support and pip using the host's package

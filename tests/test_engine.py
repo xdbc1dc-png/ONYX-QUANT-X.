@@ -1,11 +1,15 @@
+import io
+import json
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from onyx_quantx.bingx_client import BingXAPIError, BingXCredentialsMissing, BingXError
 from onyx_quantx.engine import (
     TIMEFRAMES,
     LiveTradingEngine,
@@ -68,6 +72,148 @@ class CandleFrameTests(unittest.TestCase):
                 candle_frame(rows, "5m")
 
 class EngineHealthTests(unittest.TestCase):
+    def test_scan_stops_after_an_entry_or_emergency_halt(self):
+        config = SimpleNamespace(mode="DEMO", live_trading_enabled=False)
+        signal = SimpleNamespace(side="buy")
+        for execution in (
+            {"opened": False, "halted": True, "reason": "unverified"},
+            {"opened": True, "notional": 5},
+            RuntimeError("private failure"),
+        ):
+            with self.subTest(execution=execution), ExitStack() as stack:
+                engine = object.__new__(LiveTradingEngine)
+                engine.ready = True
+                engine.currency = "VST"
+                engine.symbols = ["BTC-USDT", "ETH-USDT"]
+                engine.state = Mock()
+                engine.state.operating_state.return_value = {
+                    "desired_state": "RUNNING", "emergency_halt": 0,
+                }
+                engine.state.live_snapshot.return_value = {
+                    "account": {
+                        "sampled_at": time.time(), "equity": "100", "available_margin": "100",
+                    },
+                    "positions": [],
+                }
+                engine.reconcile = Mock(return_value={})
+                engine.monitor_positions = Mock(return_value={})
+                engine._live_frames = Mock(return_value=(
+                    {"bid": 1, "ask": 2, "book": {}},
+                    {key: None for key in ("1m", "5m", "15m", "1h")},
+                ))
+                engine._submit_live_signal = (
+                    Mock(side_effect=execution) if isinstance(execution, Exception)
+                    else Mock(return_value=execution)
+                )
+                stack.enter_context(patch("onyx_quantx.engine.CFG", config))
+                stack.enter_context(patch("onyx_quantx.engine.DEMO_ENTRY_VERIFIED", True))
+                stack.enter_context(patch("onyx_quantx.engine.ensemble", return_value=signal))
+                for name in (
+                    "momentum", "mean_reversion", "breakout", "volatility_expansion",
+                    "orderbook_imbalance", "multi_timeframe",
+                ):
+                    stack.enter_context(patch(f"onyx_quantx.engine.{name}"))
+                report = engine.run_once()
+                engine._submit_live_signal.assert_called_once()
+                if isinstance(execution, Exception) or execution.get("halted"):
+                    self.assertEqual(report["status"], "HALTED")
+                    self.assertNotIn("private failure", str(report))
+                if isinstance(execution, Exception):
+                    engine.state.set_emergency_halt.assert_called_once()
+
+    def test_missing_demo_credentials_exit_without_service_restart(self):
+        from onyx_quantx import __main__ as cli
+
+        config = SimpleNamespace(mode="DEMO", symbols=(), scan_interval=30)
+        with patch.object(cli, "CFG", config), \
+             patch.object(cli, "LiveTradingEngine", side_effect=BingXCredentialsMissing()), \
+             patch("sys.argv", ["onyx_quantx", "--service"]), \
+             patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(SystemExit) as raised:
+                cli.main()
+        self.assertEqual(raised.exception.code, 78)
+        self.assertEqual(json.loads(stderr.getvalue())["mode"], "DEMO")
+
+    def _startup_engine(self):
+        engine = object.__new__(LiveTradingEngine)
+        engine.currency = "VST"
+        engine.environment = "DEMO_VST"
+        engine.client = Mock()
+        engine.state = Mock()
+        engine.state.operating_state.return_value = {"emergency_halt": 0}
+        engine.reconcile = Mock()
+        return engine
+
+    def test_demo_startup_retries_only_read_probe_and_then_reconciles(self):
+        engine = self._startup_engine()
+        engine.client.sync_time.side_effect = [BingXError("transport"), None]
+        with patch("onyx_quantx.engine.time.sleep") as sleep, \
+             patch("onyx_quantx.engine.CFG", SimpleNamespace(mode="DEMO")), \
+             patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(engine._startup(), "ready")
+        self.assertEqual(engine.client.sync_time.call_count, 2)
+        engine.client.account_balance.assert_called_once_with(currency="VST")
+        engine.reconcile.assert_called_once()
+        sleep.assert_called_once_with(1)
+        self.assertEqual(json.loads(stderr.getvalue())["mode"], "DEMO")
+
+    def test_demo_auth_rejection_reports_details_and_does_not_retry_writes(self):
+        engine = self._startup_engine()
+        engine.client.account_balance.side_effect = BingXAPIError(
+            "failed", status=401, code=100001, exchange_message="Signature invalid",
+            path="/openApi/swap/v3/user/balance",
+        )
+        with patch("onyx_quantx.engine.CFG", SimpleNamespace(mode="DEMO")), \
+             patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(engine._startup(), "blocked")
+        report = json.loads(stderr.getvalue())
+        self.assertEqual(report["status"], "AUTHENTICATION_BLOCKED")
+        self.assertEqual(report["phase"], "account_balance")
+        self.assertEqual(report["time_sync"], "ok")
+        self.assertEqual(report["category"], "authentication_or_permission")
+        self.assertEqual(report["http_status"], 401)
+        self.assertEqual(report["business_code"], 100001)
+        self.assertEqual(report["exchange_message"], "Signature invalid")
+        self.assertEqual(engine.client.account_balance.call_count, 1)
+        engine.reconcile.assert_not_called()
+
+    def test_startup_retries_are_bounded_and_reconciliation_is_not_replayed(self):
+        engine = self._startup_engine()
+        engine.client.sync_time.side_effect = BingXError("unavailable")
+        with patch("onyx_quantx.engine.time.sleep") as sleep, \
+             patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(engine._startup(), "transient")
+        self.assertEqual(engine.client.sync_time.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        engine.reconcile.assert_not_called()
+        engine.client.sync_time.side_effect = None
+        engine.reconcile.side_effect = RuntimeError("unverified protection")
+        engine.state.operating_state.return_value = {"emergency_halt": 1}
+        with patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(engine._startup(), "blocked")
+        engine.reconcile.assert_called_once()
+        self.assertEqual(engine.state.record_engine_health.call_args.args[0], "HALTED")
+
+    def test_rate_limit_retry_honors_cooldown(self):
+        engine = self._startup_engine()
+        engine.client.sync_time.side_effect = [
+            BingXAPIError("limited", status=429, code=100410, retry_after=301),
+            None,
+        ]
+        with patch("onyx_quantx.engine.time.sleep") as sleep, \
+             patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(engine._startup(), "ready")
+        sleep.assert_called_once_with(301)
+
+    def test_failed_startup_exits_without_starting_stream(self):
+        engine = self._startup_engine()
+        engine._startup = Mock(return_value="transient")
+        with patch("onyx_quantx.engine.threading.Thread") as thread:
+            self.assertEqual(engine.run_forever(), 75)
+        thread.assert_not_called()
+        engine._startup.return_value = "blocked"
+        self.assertEqual(engine.run_forever(), 78)
+
     def test_market_data_health_requires_observed_symbol_data(self):
         self.assertEqual(
             PaperTradingEngine._market_data_health({"results": []}),
@@ -645,6 +791,32 @@ class DeterministicLiveSimulatorTests(unittest.TestCase):
             score=0.8,
             reason="deterministic simulator",
         )
+
+    def test_demo_position_cap_blocks_configuration_and_order_writes(self):
+        snapshot = {
+            "positions": [{"symbol": symbol} for symbol in ("ETH-USDT", "XRP-USDT", "SOL-USDT")],
+            "open_orders": [],
+        }
+        with patch("onyx_quantx.engine.CFG", SimpleNamespace(mode="DEMO")), \
+             patch.object(self.state, "live_snapshot", return_value=snapshot):
+            result = self.engine._submit_live_signal(
+                "BTC-USDT", "BTC/USDT", self.snap, self.signal,
+                Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+            )
+        self.assertIn("maximum open positions", result["reason"])
+        self.engine.gateway.set_leverage.assert_not_called()
+        self.engine.gateway.submit_market_order.assert_not_called()
+
+    def test_demo_central_risk_gate_uses_three_position_limit(self):
+        config = SimpleNamespace(mode="DEMO", live_margin_mode="ISOLATED", live_leverage=5)
+        with patch("onyx_quantx.engine.CFG", config), \
+             patch("onyx_quantx.engine.validate_futures_order") as gate:
+            gate.return_value = {"allowed": False, "reason": "test gate"}
+            self.engine._submit_live_signal(
+                "BTC-USDT", "BTC/USDT", self.snap, self.signal,
+                Decimal(100), Decimal(100), Decimal(0), Decimal(0),
+            )
+        self.assertEqual(gate.call_args.kwargs["limits"].max_open_positions, 3)
 
     def test_full_fill_and_protection_are_reconciled_by_simulator(self):
         self.engine.client.positions.return_value = {"data": [{
