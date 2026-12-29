@@ -959,7 +959,18 @@ class ExchangeStateStore:
                     "SELECT status,last_reconciliation,heartbeat "
                     "FROM live_engine_health WHERE singleton=1"
                 ).fetchone()
-                if health is None or health["status"] != "READY":
+                # A healthy engine records STOPPED while idle between starts.
+                # Fresh reconciliation + heartbeat are the authoritative
+                # readiness checks; requiring READY here made a stopped,
+                # reconciled engine impossible to start after its next loop.
+                if (
+                    health is None
+                    or health["status"] not in {"READY", "STOPPED"}
+                    or (
+                        health["status"] == "STOPPED"
+                        and health["last_reconciliation"] is None
+                    )
+                ):
                     raise RuntimeError(
                         "START refused: exchange readiness is not verified"
                     )

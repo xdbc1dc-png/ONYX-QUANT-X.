@@ -174,21 +174,21 @@ class ServiceConfigurationTests(unittest.TestCase):
     def setUp(self):
         DatabaseDeploymentTests.setUp(self)
 
-    def test_units_force_paper_and_isolate_dashboard_credentials(self):
+    def test_units_force_demo_and_isolate_dashboard_credentials(self):
         engine = (ROOT / "deploy/systemd/onyx-quantx-engine.service").read_text()
         dashboard = (ROOT / "deploy/systemd/onyx-quantx-dashboard.service").read_text()
-        for unit in (engine, dashboard):
-            start = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
-            for setting in (
-                "TRADING_MODE=PAPER", "LIVE_TRADING_ENABLED=false",
-                "DEMO_TRADING_ENABLED=false", "BINGX_DEMO_MODE=false",
-            ):
-                self.assertIn(setting, start)
+        engine_start = next(line for line in engine.splitlines() if line.startswith("ExecStart="))
+        dashboard_start = next(line for line in dashboard.splitlines() if line.startswith("ExecStart="))
+        for start in (engine_start, dashboard_start):
+            self.assertIn("TRADING_MODE=DEMO", start)
+            self.assertIn("LIVE_TRADING_ENABLED=false", start)
+            self.assertIn("DEMO_TRADING_ENABLED=true", start)
+            self.assertIn("BINGX_DEMO_MODE=true", start)
         self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", engine)
         self.assertIn("User=onyx\n", engine)
         self.assertIn("User=onyx-dashboard\n", dashboard)
         self.assertIn("Group=onyx\n", dashboard)
-        self.assertNotIn("EnvironmentFile=", dashboard)
+        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", dashboard)
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
         self.assertIn("ExecStartPre=", engine)
         self.assertIn("Restart=on-failure", engine)
