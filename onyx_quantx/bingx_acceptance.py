@@ -593,9 +593,9 @@ def run_demo_acceptance(
         except Exception as exc:
             lifecycle_failed = True
             _mark(side_steps, "lifecycle", "FAIL",
-                  reason=type(exc).__name__)
+                  reason=f"{type(exc).__name__}: {exc}")
             _mark(steps, f"{direction.lower()}_order", "FAIL",
-                  reason=type(exc).__name__)
+                  reason=f"{type(exc).__name__}: {exc}")
             # Emergency closure is scoped to the exact position ID discovered above.
             if open_position and open_position.get("positionId") not in (None, ""):
                 try:
@@ -619,7 +619,7 @@ def run_demo_acceptance(
                     })
                 except Exception as close_exc:
                     _mark(side_steps, "emergency_close", "FAIL",
-                          reason=type(close_exc).__name__)
+                          reason=f"{type(close_exc).__name__}: {close_exc}")
             elif position_closed:
                 _mark(side_steps, "emergency_close", "PASS", {
                     "position_state": "already verified closed",
