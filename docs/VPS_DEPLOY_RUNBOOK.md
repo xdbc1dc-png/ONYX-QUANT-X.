@@ -43,17 +43,15 @@ Correct setup (already the project design):
 ## Deploy steps (on the VPS, as root)
 
 ```bash
-# 0. Back up current state first (existing scripts do this; be explicit)
-sudo /opt/onyx-quantx/current/deploy/backup.sh || true
+# 1. Deploy the fixed release with the upgrade script.
+#    This stops services, backs up + migrates a COPY of the database,
+#    installs the DEMO/VST unit as onyx-quantx-engine.service (no separate
+#    manual unit copy anymore), disables units, and leaves them STOPPED.
+#    If deployment aborts, previously-running services are restarted.
+#    Stage a trusted checkout of the exact release first, then from it:
+sudo ./deploy/upgrade-release.sh <reviewed-tag-or-commit> git@github.com:xdbc1dc-png/ONYX-QUANT-X..git
+# Verify the printed backup path exists before continuing:
 ls -lh /var/backups/onyx-quantx/
-
-# 1. Pull the fixed release (use the existing release flow)
-cd /opt/onyx-quantx/current
-git fetch origin
-git log --oneline -3            # confirm the VST auth-fix commit is present
-# then deploy with the existing procedure, e.g.:
-sudo deploy/upgrade-release.sh <tag-or-commit> git@github.com:xdbc1dc-png/ONYX-QUANT-X..git
-# (or your usual install-release.sh path — do not overwrite the active DB)
 
 # 2. Credentials: ensure ONLY these names, file 600 root:root, never echo values
 sudo install -d -o root -g root -m 700 /etc/onyx-quantx
@@ -65,14 +63,17 @@ sudo chmod 600 /etc/onyx-quantx/credentials.env
 # verify names without printing values:
 cut -d= -f1 /etc/onyx-quantx/credentials.env
 
-# 3. Install the DEMO unit (replaces the PAPER-forcing unit for this service)
-sudo cp deploy/systemd/onyx-quantx-engine-demo.service /etc/systemd/system/onyx-quantx-engine.service
-sudo systemctl daemon-reload
+# 3. Confirm the upgrade installed the DEMO unit (integrated step — the
+#    upgrade script already installed it and ran daemon-reload):
+grep -E 'TRADING_MODE|LIVE_TRADING_ENABLED|BINGX_BASE_URL' /etc/systemd/system/onyx-quantx-engine.service
+#    Must show TRADING_MODE=DEMO, LIVE_TRADING_ENABLED=false,
+#    BINGX_BASE_URL=https://open-api-vst.bingx.com. If it shows PAPER,
+#    STOP: do not start; re-run the fixed upgrade script.
 systemd-analyze verify /etc/systemd/system/onyx-quantx-engine.service || true
 
 # 4. Preflight, then start
 sudo systemctl stop onyx-quantx-engine.service || true
-sudo deploy/engine-preflight.sh
+sudo /opt/onyx-quantx/current/deploy/engine-preflight.sh
 sudo systemctl enable --now onyx-quantx-engine.service
 sudo journalctl -u onyx-quantx-engine.service -f
 ```
@@ -81,6 +82,16 @@ Expected logs: startup attempts log `AUTHENTICATION_BLOCKED` with business
 code only on failure; on success the engine reconciles (100 VST snapshot)
 and waits for an operator START. **The service showing `active` is not
 proof of trading** — check the dashboard/health state.
+
+Also start the dashboard (installed disabled by the upgrade):
+
+```bash
+sudo systemctl enable --now onyx-quantx-dashboard.service
+sudo systemctl is-active onyx-quantx-engine.service onyx-quantx-dashboard.service
+```
+
+Note on `systemctl show` pager: in a fresh SSH session `less` may open;
+press `q` to return, or prefix commands with `SYSTEMD_PAGER=cat`.
 
 ## Operator START (required, by design)
 
@@ -116,7 +127,8 @@ restore from `/var/backups/onyx-quantx/` only via the restore script.
 
 ## 2026-12-29 local verification (sandbox, live VST read-only)
 
-- Test suite: 185 passed, 10 skipped.
+- Test suite: 197 passed, 10 skipped (merged main incl. PR #31; the earlier
+  185 figure was the pre-#31 count — see CI on the merged commit).
 - `bingx_preflight.check_demo`: connectivity/auth/market/account OK
   (`futures_trading_permission: NOT_VERIFIED` until Gate 3).
 - Engine `reconcile()` against VST: PASS (100.0000 VST equity/available
@@ -126,3 +138,27 @@ restore from `/var/backups/onyx-quantx/` only via the restore script.
   (created/checked by `deploy/engine-preflight.sh` -> `deploy/database.py
   startup`). GitHub stores code only; never commit the raw DB (see
   `.gitignore`). Off-VPS backups: encrypted snapshots only.
+
+## 2026-12-29 deployment-script defects (fixed after first VPS attempt)
+
+The first VPS deployment stopped at service-stop verification:
+`onyx-quantx.service (inactive, pid 0, tasks [not set])`. systemd reports
+`TasksCurrent` as `[not set]` for units without cgroup accounting; the old
+script treated that as a failed shutdown. The existing release
+(`release-CCJ4dYka`), database (264 KB), pointer, verified backup, and
+credentials (600) were all untouched — failure occurred before migration
+and pointer activation. Fixes in `deploy/service-control.sh` /
+`deploy/upgrade-release.sh`:
+
+1. `[not set]` TasksCurrent is accepted only with `inactive` + MainPID 0;
+   numeric tasks > 0 or a live PID still abort.
+2. Services active before deployment are recorded and restarted if the
+   deployment aborts (EXIT trap); a successful deployment still leaves
+   services stopped and disabled for manual review.
+3. The upgrade installs `onyx-quantx-engine-demo.service` AS
+   `onyx-quantx-engine.service` (and verifies it against the staged
+   release), so the PAPER unit can no longer be left installed by mistake.
+
+To resume: deploy the fixed release (commit containing these fixes) with
+the same command. The staged `e427af3` checkout does not need rebuilding;
+the upgrade script re-fetches the requested commit.
