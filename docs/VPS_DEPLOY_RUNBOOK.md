@@ -83,7 +83,9 @@ code only on failure; on success the engine reconciles (100 VST snapshot)
 and waits for an operator START. **The service showing `active` is not
 proof of trading** — check the dashboard/health state.
 
-Also start the dashboard (installed disabled by the upgrade):
+Before starting the dashboard, provision its separate token file as described
+below. The updated unit does not read the engine credentials file. Then start
+the dashboard (installed disabled by the upgrade):
 
 ```bash
 sudo systemctl enable --now onyx-quantx-dashboard.service
@@ -166,19 +168,19 @@ the upgrade script re-fetches the requested commit.
 ## Direct VPS dashboard access (no Termux tunnel)
 
 The mobile app connects straight to this VPS — no SSH tunnel/Termux needed.
-One-time VPS setup (do this once, after deploying a release that contains
-`DASHBOARD_TOKEN` cookie login in `onyx_quantx/dashboard.py`):
+Provision the token before starting the updated dashboard. Preserve any
+existing `dashboard.env`; do not recreate or truncate it.
 
 ```bash
-# 1. Generate a long dashboard token and store it (never commit it):
-TOKEN=$(openssl rand -hex 32)
-sudo bash -c "grep -q '^DASHBOARD_TOKEN=' /etc/onyx-quantx/credentials.env \
-  && sed -i \"s/^DASHBOARD_TOKEN=.*/DASHBOARD_TOKEN=$TOKEN/\" /etc/onyx-quantx/credentials.env \
-  || echo \"DASHBOARD_TOKEN=$TOKEN\" >> /etc/onyx-quantx/credentials.env"
-sudo chmod 600 /etc/onyx-quantx/credentials.env
-#    ^^^ NOTE the printed value: paste it into the app's "Dashboard access token" box.
-#    (It is only echoed by `openssl rand` into $TOKEN; re-print safely with:
-#     sudo grep '^DASHBOARD_TOKEN=' /etc/onyx-quantx/credentials.env)
+# 1. Provision a dashboard-only environment file securely. Use sudoedit to
+#    place DASHBOARD_TOKEN there without putting it in the command line.
+#    For an existing installation, transfer the existing dashboard token via
+#    a protected editor. Enter DASHBOARD_TOKEN=<token> with at least 32
+#    characters. Do not copy BingX keys into this file.
+sudo install -d -o root -g root -m 700 /etc/onyx-quantx
+sudoedit /etc/onyx-quantx/dashboard.env
+sudo chown root:root /etc/onyx-quantx/dashboard.env
+sudo chmod 600 /etc/onyx-quantx/dashboard.env
 
 # 2. Open the dashboard port in the firewall (dashboard port, default 8765):
 sudo ufw allow 8765/tcp   # or: sudo ufw allow <DASHBOARD_PORT>/tcp
@@ -195,7 +197,7 @@ App settings (Connection screen):
 - Protocol: `http` (or `https` if a reverse proxy is added later)
 - VPS address: this server's public IP/hostname (e.g. `169.58.252.19`)
 - Port: `8765` (must match `DASHBOARD_PORT` if changed)
-- Dashboard access token: the `DASHBOARD_TOKEN` value above (≥32 chars).
+- Dashboard access token: the `DASHBOARD_TOKEN` value provisioned above (≥32 chars).
   The app opens `http(s)://<host>:<port>/?token=<token>`; the dashboard
   replies with an HttpOnly cookie + redirect to `/`, so the token never
   stays in the address bar and the dashboard's own API calls work.

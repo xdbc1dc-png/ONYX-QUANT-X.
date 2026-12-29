@@ -188,7 +188,8 @@ class ServiceConfigurationTests(unittest.TestCase):
         self.assertIn("User=onyx\n", engine)
         self.assertIn("User=onyx-dashboard\n", dashboard)
         self.assertIn("Group=onyx\n", dashboard)
-        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", dashboard)
+        self.assertNotIn("credentials.env", dashboard)
+        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/dashboard.env", dashboard)
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
         self.assertIn("ExecStartPre=", engine)
         self.assertIn("Restart=on-failure", engine)
@@ -449,6 +450,9 @@ exec "$REAL_PYTHON" "$@"
         credentials = config / "credentials.env"
         credentials.write_text("test-only-placeholder\n")
         credentials.chmod(0o600)
+        dashboard_env = config / "dashboard.env"
+        dashboard_env.write_text("DASHBOARD_TOKEN=test-only-placeholder\n")
+        dashboard_env.chmod(0o600)
         result = self._run("upgrade-release.sh", "release-v1", "fixture")
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = self.log.read_text().splitlines()
@@ -478,7 +482,21 @@ exec "$REAL_PYTHON" "$@"
         self.assertTrue((self.legacy / "data/onyx.db").exists())
         self.assertEqual(credentials.read_text(), "test-only-placeholder\n")
         self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(dashboard_env.read_text(), "DASHBOARD_TOKEN=test-only-placeholder\n")
+        self.assertEqual(dashboard_env.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("test-only-placeholder", result.stdout + result.stderr)
+
+    def test_insecure_dashboard_environment_file_aborts_upgrade(self):
+        config = self.root / "config"
+        config.mkdir()
+        dashboard_env = config / "dashboard.env"
+        dashboard_env.write_text("DASHBOARD_TOKEN=test-only-placeholder\n")
+        dashboard_env.chmod(0o644)
+        result = self._run("upgrade-release.sh", "release-v1", "fixture")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be root-owned mode 0600", result.stderr)
+        self.assertNotIn("test-only-placeholder", result.stdout + result.stderr)
+        self.assertFalse((self.root / "state/active").exists())
 
     def test_failed_service_stop_prevents_backup_and_all_changes(self):
         result = self._run(

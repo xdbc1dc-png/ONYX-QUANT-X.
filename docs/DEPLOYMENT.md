@@ -16,20 +16,24 @@ sidecars. Do not run these commands against production without authorization.
 Preserve `/etc/onyx-quantx/credentials.env` in place, owned by root, mode 0600.
 The installer checks metadata only; it does not display, copy, or edit the
 file. The engine's systemd unit is the only service that loads it; the
-dashboard uses a separate `onyx-dashboard` Unix identity, loads no environment
-file and unsets BingX credentials. The two identities share the `onyx` group
-solely to access the PAPER database, its WAL and SHM. Restrict group membership.
+dashboard uses a separate `onyx-dashboard` Unix identity, loads only
+`/etc/onyx-quantx/dashboard.env` and unsets BingX credentials. Store only
+`DASHBOARD_TOKEN` in that root-owned mode 0600 file; do not put exchange keys
+there. The two identities share the `onyx` group
+solely to access the shared database, its WAL and SHM. Restrict group membership.
 The obsolete standalone demo-check service is stopped and masked during
 upgrade. Environment variables remain visible to privileged processes. Never
 enter credentials in shell commands, logs, source control, or support requests.
+For an existing deployment with the dashboard token in `credentials.env`,
+securely place that token in `dashboard.env` before starting the updated
+dashboard; do not move or expose the BingX credentials. A remotely bound
+dashboard refuses to start without a valid dashboard token.
 
-Both installed services force `TRADING_MODE=PAPER`,
-`LIVE_TRADING_ENABLED=false`, `DEMO_TRADING_ENABLED=false`, and
-`BINGX_DEMO_MODE=false` at process launch. Installation, migration and startup
-must not submit live or demo orders. The engine disarms on restart without
-liquidating preserved paper positions, except that an already requested STOP
-continues its flattening policy. An explicit fresh START is needed for paper
-scanning. The services are installed **disabled and stopped**.
+The installed engine and dashboard force `TRADING_MODE=DEMO`,
+`LIVE_TRADING_ENABLED=false`, `DEMO_TRADING_ENABLED=true`, and
+`BINGX_DEMO_MODE=true` at process launch. Installation and migration do not
+start the services. The engine disarms on restart; an explicit fresh START is
+needed. The services are installed **disabled and stopped**.
 
 For the exchange engine, startup first performs a read-only server-time and
 account probe. Temporary failures receive up to three attempts with bounded
@@ -106,17 +110,16 @@ without issuing START:
 sudo systemctl start onyx-quantx-engine.service
 sudo systemctl start onyx-quantx-dashboard.service
 sudo systemctl is-active onyx-quantx-engine.service onyx-quantx-dashboard.service
-/opt/onyx-quantx/current/deploy/healthcheck.sh --require-stopped
 sudo journalctl -u onyx-quantx-engine.service -u onyx-quantx-dashboard.service --since '-5 minutes' --no-pager
 ```
 
-The dashboard healthcheck checks PAPER mode and dashboard state; `systemctl`
+The dashboard unit runs its authenticated healthcheck during startup using
+the token from `dashboard.env`. `systemctl`
 checks service activity, not the correctness or freshness of account data.
 Inspect dashboard engine heartbeat and retained account/position/trade history
-separately. Bind the dashboard to loopback and use an SSH tunnel or an
-authenticated HTTPS reverse proxy. The healthcheck's optional
-`--require-stopped` is for initial verification; the unit's normal readiness
-check permits a deliberately RUNNING paper engine.
+separately. Restrict dashboard access and use an authenticated HTTPS reverse
+proxy. The healthcheck's optional `--require-stopped` is for initial
+verification; the unit's normal readiness check permits RUNNING.
 
 ## Backup, rollback, and explicit restore
 

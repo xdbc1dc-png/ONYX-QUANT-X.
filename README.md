@@ -108,7 +108,9 @@ rather than simulator balances.
 
 Bind to `127.0.0.1:8765` by default. Remote binding requires
 `DASHBOARD_TOKEN` of at least 32 characters and uses bearer authentication;
-prefer an SSH tunnel or trusted TLS reverse proxy.
+provide the token separately in root-owned mode 0600
+`/etc/onyx-quantx/dashboard.env`, not the BingX credentials file. Prefer an
+SSH tunnel or trusted TLS reverse proxy.
 
 ## Storage and deployment
 

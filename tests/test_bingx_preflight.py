@@ -54,6 +54,7 @@ class BingXDemoPreflightTests(unittest.TestCase):
         self.assertIn("LIVE_TRADING_ENABLED=false", demo_engine)
         self.assertIn("BINGX_BASE_URL=https://open-api-vst.bingx.com", demo_engine)
         self.assertNotIn("credentials.env", dashboard)
+        self.assertIn("EnvironmentFile=-/etc/onyx-quantx/dashboard.env", dashboard)
         self.assertFalse((units / "onyx-quantx-demo-check.service").exists())
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
 

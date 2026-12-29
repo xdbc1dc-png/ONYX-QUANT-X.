@@ -127,14 +127,16 @@ fi
 install -d -m 750 -o root -g onyx "$STATE" "$STATE/databases"
 install -d -m 755 -o root -g root "$PREFIX" "$PREFIX/releases"
 install -d -m 700 -o root -g root "$CONFIG_DIR"
-if [[ -e "$CONFIG_DIR/credentials.env" || -L "$CONFIG_DIR/credentials.env" ]]; then
-  [[ -f "$CONFIG_DIR/credentials.env" && ! -L "$CONFIG_DIR/credentials.env" ]] || {
-    echo "Credential environment file must be a regular file" >&2; exit 1;
-  }
-  [[ "$(stat -c '%u:%a' "$CONFIG_DIR/credentials.env")" == "0:600" ]] || {
-    echo "Credential environment file must be root-owned mode 0600" >&2; exit 1;
-  }
-fi
+for env_file in "$CONFIG_DIR/credentials.env" "$CONFIG_DIR/dashboard.env"; do
+  if [[ -e "$env_file" || -L "$env_file" ]]; then
+    [[ -f "$env_file" && ! -L "$env_file" ]] || {
+      echo "Environment file must be a regular file: $env_file" >&2; exit 1;
+    }
+    [[ "$(stat -c '%u:%a' "$env_file")" == "0:600" ]] || {
+      echo "Environment file must be root-owned mode 0600: $env_file" >&2; exit 1;
+    }
+  fi
+done
 
 REV="$1"
 REPOSITORY="$2"
