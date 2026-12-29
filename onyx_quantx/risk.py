@@ -172,12 +172,14 @@ def _reject(reason):
 
 @dataclass(frozen=True)
 class FuturesRiskLimits:
-    risk_per_trade: float = .005
+    # Blueprint default: 1% of current equity per position (dynamic sizing).
+    # Callers may pass a more conservative value explicitly.
+    risk_per_trade: float = .01
     max_position_notional_pct: float = .10
     max_portfolio_exposure_pct: float = .30
     max_leverage: float = 5.0
     max_correlated_exposure_pct: float = .15
-    max_open_positions: int = 10
+    max_open_positions: int = 3
     max_daily_loss_pct: float = .02
     max_drawdown_pct: float = .08
     min_liquidity_usd: float = 1_000_000.0

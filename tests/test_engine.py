@@ -110,7 +110,9 @@ class EngineHealthTests(unittest.TestCase):
                 stack.enter_context(patch("onyx_quantx.engine.ensemble", return_value=signal))
                 for name in (
                     "momentum", "mean_reversion", "breakout", "volatility_expansion",
-                    "orderbook_imbalance", "multi_timeframe",
+                    "orderbook_imbalance", "multi_timeframe", "trend_following",
+                    "ema_crossover", "rsi_momentum", "macd_momentum",
+                    "vwap_reversion", "support_resistance_retest",
                 ):
                     stack.enter_context(patch(f"onyx_quantx.engine.{name}"))
                 report = engine.run_once()
