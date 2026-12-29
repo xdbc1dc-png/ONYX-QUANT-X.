@@ -16,4 +16,8 @@ export BINGX_DEMO_MODE="true"
 export DEMO_TRADING_ENABLED="true"
 export BINGX_BASE_URL="https://open-api-vst.bingx.com"
 
-exec python3 -m vst_demo_lifecycle "$@"
+RELEASE_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+export PYTHONPATH="$RELEASE_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+PYTHON_BIN="${PYTHON_BIN:-$RELEASE_ROOT/.venv/bin/python}"
+[[ -x "$PYTHON_BIN" ]] || PYTHON_BIN=python3
+exec "$PYTHON_BIN" -m vst_demo_lifecycle "$@"
