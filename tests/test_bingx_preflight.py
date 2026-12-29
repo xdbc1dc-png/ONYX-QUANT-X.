@@ -37,13 +37,22 @@ class BingXDemoPreflightTests(unittest.TestCase):
     def test_systemd_separates_engine_credentials_from_dashboard(self):
         units = Path(__file__).resolve().parent.parent / "deploy/systemd"
         engine = (units / "onyx-quantx-engine.service").read_text()
+        demo_engine = (units / "onyx-quantx-engine-demo.service").read_text()
         dashboard = (units / "onyx-quantx-dashboard.service").read_text()
         self.assertIn("EnvironmentFile=-/etc/onyx-quantx/credentials.env", engine)
+        self.assertIn(
+            "EnvironmentFile=-/etc/onyx-quantx/credentials.env", demo_engine
+        )
         service_units = [path.read_text() for path in units.glob("*.service")]
         credential_consumers = [
             unit for unit in service_units if "credentials.env" in unit
         ]
-        self.assertEqual(credential_consumers, [engine])
+        # Only the two engine units may consume credentials; the dashboard
+        # must never see them.
+        self.assertEqual(sorted(credential_consumers), sorted([engine, demo_engine]))
+        self.assertIn("TRADING_MODE=DEMO", demo_engine)
+        self.assertIn("LIVE_TRADING_ENABLED=false", demo_engine)
+        self.assertIn("BINGX_BASE_URL=https://open-api-vst.bingx.com", demo_engine)
         self.assertNotIn("credentials.env", dashboard)
         self.assertFalse((units / "onyx-quantx-demo-check.service").exists())
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
