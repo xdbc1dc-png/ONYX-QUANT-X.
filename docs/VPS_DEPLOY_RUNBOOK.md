@@ -93,6 +93,26 @@ sudo systemctl is-active onyx-quantx-engine.service onyx-quantx-dashboard.servic
 Note on `systemctl show` pager: in a fresh SSH session `less` may open;
 press `q` to return, or prefix commands with `SYSTEMD_PAGER=cat`.
 
+## Controlled VST lifecycle verification
+
+After read-only preflight, run the bounded verifier only with the existing
+`credentials.env`; it forces DEMO/VST settings, refuses pre-existing exchange
+state, submits one minimal LONG entry, verifies the exact fill plus STOP_LOSS
+and TAKE_PROFIT, closes and cancels them, reconciles flat state, and records a
+durable `DEMO_VST_LIFECYCLE_VERIFIED` audit event. Re-running is idempotent
+after that event. It never accepts the production URL:
+
+```bash
+sudo CREDENTIALS_FILE=/etc/onyx-quantx/credentials.env \
+  /opt/onyx-quantx/current/deploy/vst-demo-lifecycle.sh \
+  --execute --symbol BTC-USDT --quantity <small-approved-quantity>
+```
+
+The verifier requires `TRADING_MODE=DEMO`, `LIVE_TRADING_ENABLED=false`,
+`BINGX_DEMO_MODE=true`, and `DEMO_TRADING_ENABLED=true`; do not print or copy
+credential values. The engine remains halted until the persistent audit event
+is present and valid.
+
 ## Operator START (required, by design)
 
 A fresh/restarted engine defaults to `STOPPED` and refuses START until
@@ -100,7 +120,7 @@ reconciliation is fresh (`READY` health, <30s old). Use the dashboard
 START control (authenticated) — do not edit the DB by hand. On the first
 RUNNING cycle the engine will still halt with
 `Demo entry disabled: risk and protection lifecycle not verified`
-(`DEMO_ENTRY_VERIFIED=False`) until Gate 3 (below) is genuinely verified.
+until the durable lifecycle audit is genuinely verified.
 That halt is the safety system working, not a bug.
 
 ## Completion gates (Master Spec §30)
@@ -109,7 +129,7 @@ That halt is the safety system working, not a bug.
 | --- | --- |
 | 1 Infrastructure | PASS once preflight + unit + logs verified on VPS |
 | 2 Exchange connectivity | PASS — proven locally vs live VST (balance/positions/orders/market data); re-confirm on VPS |
-| 3 Demo execution | NOT TESTED — needs a strategy-generated signal completing entry→protection→closure; do not force `DEMO_ENTRY_VERIFIED` |
+| 3 Demo execution | NOT TESTED — run the controlled VST lifecycle verifier; never force an in-memory gate |
 | 4 Automatic recovery | PARTIAL — bounded backoff + systemd restart added; interruption/reboot test still required |
 | 5 Extended operation | NOT TESTED — 24h observation (§32) still required |
 

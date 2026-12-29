@@ -43,10 +43,6 @@ from .strategies import (
 
 TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
-LIVE_ENTRY_VERIFIED = False
-DEMO_ENTRY_VERIFIED = False
-
-
 def _order_rows(data):
     """Normalize BingX open-orders data to a list of order dicts.
 
@@ -1014,10 +1010,11 @@ class LiveTradingEngine:
                 "live_trading_enabled": CFG.live_trading_enabled,
             }
 
+        # DEMO verification is durable and fail-closed. LIVE has no supported
+        # lifecycle verifier and therefore remains permanently disabled here.
         entry_verified = (
-            DEMO_ENTRY_VERIFIED
-            if CFG.mode == "DEMO"
-            else LIVE_ENTRY_VERIFIED
+            CFG.mode == "DEMO"
+            and self.state.demo_lifecycle_verified() is True
         )
         if not entry_verified:
             self.state.set_emergency_halt(
