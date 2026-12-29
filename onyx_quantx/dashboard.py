@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -6,7 +7,7 @@ import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from onyx_quantx.config import CFG
 from onyx_quantx.exchange_state import ExchangeStateStore
@@ -46,6 +47,13 @@ def validate_binding(host, token):
         )
 
 
+def _cookie_value(token):
+    """Cookie value derived from the token (the raw token never leaves)."""
+    return hmac.new(
+        token.encode(), b"onyx-dashboard-cookie-v1", hashlib.sha256
+    ).hexdigest()
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         # Do not log request targets, which may contain sensitive query strings.
@@ -63,13 +71,41 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _cookie_token(self):
+        raw = self.headers.get("Cookie", "") or ""
+        for part in raw.split(";"):
+            part = part.strip()
+            if part.startswith("dashboard_token="):
+                return part.split("=", 1)[1].strip()
+        return None
+
     def _authorized(self):
         if _loopback(self.server.server_address[0]):
             return True
         token = getattr(self.server, "dashboard_token", None)
+        if not token:
+            return False
         supplied = self.headers.get("Authorization", "")
-        expected = f"Bearer {token}" if token else ""
-        return bool(expected) and hmac.compare_digest(supplied, expected)
+        if hmac.compare_digest(supplied, f"Bearer {token}"):
+            return True
+        cookie = self._cookie_token()
+        return bool(cookie) and hmac.compare_digest(
+            cookie, _cookie_value(token)
+        )
+
+    def _send_token_login(self, token):
+        cookie = (
+            f"dashboard_token={_cookie_value(token)}; Path=/; "
+            "Max-Age=2592000; HttpOnly; SameSite=Lax"
+        )
+        if self.headers.get("X-Forwarded-Proto", "") == "https":
+            cookie += "; Secure"
+        self.send_response(302)
+        self.send_header("Location", "/")
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _same_origin(self):
         origin = self.headers.get("Origin")
@@ -82,11 +118,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            server_token = getattr(self.server, "dashboard_token", None)
+            supplied = parse_qs(parsed.query).get("token", [])
+            if (
+                server_token
+                and supplied
+                and hmac.compare_digest(supplied[0], server_token)
+            ):
+                self._send_token_login(server_token)
+                return
+
         if not self._authorized():
             self.send_error(401, "Bearer authentication required")
             return
 
-        path = urlparse(self.path).path
+        path = parsed.path
 
         if path == "/api/state":
             try:
@@ -243,6 +291,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def create_server(host=None, port=8765, token=None):
     global broker, live_state
     host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    if port == 8765:
+        try:
+            port = int(os.getenv("DASHBOARD_PORT") or port)
+        except ValueError as exc:
+            raise RuntimeError("DASHBOARD_PORT must be an integer") from exc
     token = os.getenv("DASHBOARD_TOKEN") if token is None else token
     validate_binding(host, token)
     if CFG.mode in {"LIVE", "DEMO"}:
