@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import io
 import json
 import os
 import sqlite3
@@ -171,6 +172,47 @@ class BingXClientTests(unittest.TestCase):
         self.assertIn("timestamp", parsed)
         self.assertIn("recvWindow", parsed)
 
+    def test_vst_positions_omit_none_before_signing(self):
+        opener = QueueOpener(response({"code": 0, "data": []}))
+        with patch.dict(os.environ, {"BINGX_DEMO_MODE": "true"}):
+            client = BingXClient(
+                "key", "secret", base_url="https://open-api-vst.bingx.com",
+                opener=opener, clock=lambda: 1000.0,
+            )
+        client._last_time_sync = 1000.0
+        client.positions(currency="VST")
+        request = opener.requests[0][0]
+        parsed = parse_qs(urlsplit(request.full_url).query, keep_blank_values=True)
+        self.assertNotIn("symbol", parsed)
+        self.assertEqual(parsed["currency"], ["VST"])
+        signature = parsed.pop("signature")[0]
+        canonical = "&".join(f"{key}={value[0]}" for key, value in sorted(parsed.items()))
+        self.assertEqual(
+            signature, hmac.new(b"secret", canonical.encode(), hashlib.sha256).hexdigest(),
+        )
+
+    def test_http_business_error_preserves_sanitized_diagnostics(self):
+        body = json.dumps({
+            "code": "100001",
+            "msg": "Signature invalid https://host/path?signature=deadbeef key secret",
+        }).encode()
+        opener = QueueOpener(urllib.error.HTTPError(
+            "https://example.invalid/signed?signature=hidden",
+            401, "unauthorized", {}, io.BytesIO(body),
+        ))
+        client = self._client(opener)
+        client._last_time_sync = 1000.0
+        with self.assertRaises(BingXAPIError) as raised:
+            client.account_balance()
+        error = raised.exception
+        self.assertEqual(error.status, 401)
+        self.assertEqual(error.code, 100001)
+        self.assertEqual(error.path, "/openApi/swap/v3/user/balance")
+        self.assertIn("Signature invalid", error.exchange_message)
+        for secret in ("https://", "deadbeef", "key", "secret", "hidden"):
+            self.assertNotIn(secret, error.exchange_message)
+            self.assertNotIn(secret, "".join(traceback.format_exception(error)))
+
     def test_time_sync_uses_server_time_midpoint_and_does_not_log_secret(self):
         opener = QueueOpener(
             response({"code": 0, "data": {"serverTime": 1_000_250}})
@@ -290,6 +332,25 @@ class BingXClientTests(unittest.TestCase):
         client._last_time_sync = 1000.0
         client.contracts()
         self.assertEqual(sleeps, [0.25])
+
+    def test_signed_read_retry_uses_fresh_timestamp_and_signature(self):
+        now = [1000.0]
+        opener = QueueOpener(
+            response({"code": 100410, "msg": "rate limited"}, headers={"Retry-After": "5"}),
+            response({"code": 0, "data": []}),
+        )
+        client = self._client(
+            opener, clock=lambda: now[0],
+            sleep=lambda delay: now.__setitem__(0, now[0] + delay),
+        )
+        client._last_time_sync = now[0]
+        client.positions(currency="VST")
+        queries = [
+            parse_qs(urlsplit(request.full_url).query)
+            for request, _ in opener.requests
+        ]
+        self.assertEqual(int(queries[1]["timestamp"][0]) - int(queries[0]["timestamp"][0]), 5000)
+        self.assertNotEqual(queries[0]["signature"], queries[1]["signature"])
 
     def test_write_http_5xx_is_unknown_not_a_business_rejection(self):
         opener = QueueOpener(response({"msg": "gateway timeout"}, status=502))

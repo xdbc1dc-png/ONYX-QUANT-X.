@@ -14,6 +14,7 @@ import pandas as pd
 from .bingx_client import (
     BingXAPIError,
     BingXClient,
+    BingXCredentialsMissing,
     BingXError,
 )
 from .bingx_stream import BingXStream
@@ -23,7 +24,7 @@ from .exchange_state import ExchangeStateStore
 from .exchanges import Venue
 from .futures import ContractSpec, contract_quantity
 from .paper import PaperBroker
-from .risk import size_futures_order, validate_futures_order
+from .risk import FuturesRiskLimits, size_futures_order, validate_futures_order
 from .strategies import (
     breakout,
     ensemble,
@@ -393,8 +394,8 @@ class LiveTradingEngine:
         self.state = ExchangeStateStore(CFG.db_path)
         self.state.stop_on_engine_start()
         if not CFG.live_credentials_configured:
-            raise RuntimeError(
-                "LIVE CONFIGURED — AUTHENTICATION BLOCKED: "
+            raise BingXCredentialsMissing(
+                f"{CFG.mode} CONFIGURED — AUTHENTICATION BLOCKED: "
                 "BINGX_API_KEY and BINGX_API_SECRET are required"
             )
         self.symbols = list(symbols or CFG.symbols)
@@ -652,7 +653,7 @@ class LiveTradingEngine:
         if market_health != "HEALTHY":
             self.ready = False
             self.state.record_engine_health(
-                "AUTH_BLOCKED",
+                "ERROR",
                 exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
                 reconciled=True,
@@ -660,7 +661,7 @@ class LiveTradingEngine:
             )
             control = self.state.operating_state()
             if control["status"] != "STOPPING":
-                self.state.set_operating_status("AUTH_BLOCKED")
+                self.state.set_operating_status("ERROR")
             raise RuntimeError("READY rejected: verified market data is unavailable")
 
         self.ready = True
@@ -966,7 +967,7 @@ class LiveTradingEngine:
                 "mode": CFG.mode,
                 "status": "STOPPED",
                 "reconciliation": reconciliation,
-                "live_trading_enabled": True,
+                "live_trading_enabled": CFG.live_trading_enabled,
             }
 
         emergency = control["emergency_halt"]
@@ -976,7 +977,7 @@ class LiveTradingEngine:
                 "mode": CFG.mode,
                 "status": "HALTED",
                 "reason": control["halt_reason"],
-                "live_trading_enabled": True,
+                "live_trading_enabled": CFG.live_trading_enabled,
             }
 
         try:
@@ -993,7 +994,7 @@ class LiveTradingEngine:
                 "mode": CFG.mode,
                 "status": "RECONCILIATION_ERROR",
                 "error_type": type(exc).__name__,
-                "live_trading_enabled": True,
+                "live_trading_enabled": CFG.live_trading_enabled,
             }
 
         entry_verified = (
@@ -1014,7 +1015,7 @@ class LiveTradingEngine:
                 "HALTED",
                 exchange=getattr(self,"environment","PRODUCTION"),
                 market_data="UNAVAILABLE",
-                error_type="LIVE_ENTRY_UNVERIFIED",
+                error_type=f"{CFG.mode}_ENTRY_UNVERIFIED",
             )
             return {
                 "timestamp": time.time(),
@@ -1037,7 +1038,7 @@ class LiveTradingEngine:
                 "status": "HALTED",
                 "reason": "Position monitoring failed",
                 "error_type": type(exc).__name__,
-                "live_trading_enabled": True,
+                "live_trading_enabled": CFG.live_trading_enabled,
             }
 
         snapshot = self.state.live_snapshot()
@@ -1121,16 +1122,33 @@ class LiveTradingEngine:
                 signal = ensemble(parts)
                 execution = {"opened": False, "reason": "No qualifying live signal"}
                 if signal.side in {"buy", "sell"}:
-                    execution = self._submit_live_signal(
-                        symbol,
-                        market_symbol,
-                        snap,
-                        signal,
-                        equity,
-                        available_margin,
-                        current_exposure,
-                        reserved_margin,
-                    )
+                    try:
+                        execution = self._submit_live_signal(
+                            symbol,
+                            market_symbol,
+                            snap,
+                            signal,
+                            equity,
+                            available_margin,
+                            current_exposure,
+                            reserved_margin,
+                        )
+                    except Exception as exc:
+                        self.state.set_emergency_halt(
+                            True, f"Entry execution outcome unknown: {type(exc).__name__}",
+                        )
+                        self.state.record_engine_health(
+                            "HALTED", exchange=getattr(self, "environment", "PRODUCTION"),
+                            market_data="UNAVAILABLE", error_type=type(exc).__name__,
+                        )
+                        return {
+                            "timestamp": time.time(),
+                            "mode": CFG.mode,
+                            "status": "HALTED",
+                            "reason": "Entry execution outcome requires reconciliation",
+                            "results": results,
+                            "live_trading_enabled": CFG.live_trading_enabled,
+                        }
                     if execution.get("opened"):
                         current_exposure += Decimal(str(execution["notional"]))
                 results.append({
@@ -1142,8 +1160,24 @@ class LiveTradingEngine:
                     "signal": signal.__dict__,
                     "strategies": {key: value.__dict__ for key, value in parts.items()},
                     "execution": execution,
-                    "live_order_submitted": execution.get("opened", False),
+                    "live_order_submitted": (
+                        CFG.mode == "LIVE" and execution.get("opened", False)
+                    ),
+                    "demo_order_submitted": (
+                        CFG.mode == "DEMO" and execution.get("opened", False)
+                    ),
                 })
+                if execution.get("halted"):
+                    return {
+                        "timestamp": time.time(),
+                        "mode": CFG.mode,
+                        "status": "HALTED",
+                        "reason": execution.get("reason"),
+                        "results": results,
+                        "live_trading_enabled": CFG.live_trading_enabled,
+                    }
+                if execution.get("opened"):
+                    break
             except Exception as exc:
                 results.append({
                     "symbol": symbol,
@@ -1163,11 +1197,11 @@ class LiveTradingEngine:
         return {
             "timestamp": time.time(),
             "mode": CFG.mode,
-            "currency": "USD",
+            "currency": self.currency,
             "account": snapshot["account"],
             "position_monitor": position_monitor,
             "results": results,
-            "live_trading_enabled": True,
+            "live_trading_enabled": CFG.live_trading_enabled,
         }
 
     def _live_frames(self, symbol):
@@ -1259,6 +1293,8 @@ class LiveTradingEngine:
             details={"reason": signal.reason},
         )
         snapshot = self.state.live_snapshot()
+        if CFG.mode == "DEMO" and len(snapshot["positions"]) >= 3:
+            return {"opened": False, "reason": "maximum open positions reached"}
         if any(
             position["symbol"] == bingx_symbol
             for position in snapshot["positions"]
@@ -1386,6 +1422,10 @@ class LiveTradingEngine:
                 correlated_exposure=correlated_exposure,
                 day_start_equity=references["day_start_equity"],
                 peak_equity=references["peak_equity"],
+                limits=(
+                    FuturesRiskLimits(max_open_positions=3)
+                    if CFG.mode == "DEMO" else FuturesRiskLimits()
+                ),
             )
         except (ArithmeticError, KeyError, TypeError, ValueError, RuntimeError) as exc:
             approved = {
@@ -1674,48 +1714,114 @@ class LiveTradingEngine:
             "exchangeOrderId": exchange_id,
         }
 
-    def run_forever(self, interval=None):
-        interval = float(interval or CFG.scan_interval)
+    def _report_startup_failure(self, exc, phase, attempt, *, recovering, time_sync):
+        halted = bool(self.state.operating_state().get("emergency_halt"))
+        status = "HALTED" if halted else "ERROR"
+        self.state.record_engine_health(
+            status,
+            exchange=getattr(self, "environment", "PRODUCTION"),
+            market_data="UNAVAILABLE",
+            error_type=type(exc).__name__,
+        )
+        blocked_status = (
+            "AUTHENTICATION_BLOCKED"
+            if isinstance(exc, BingXAPIError) and exc.status in {401, 403}
+            else "RECONCILIATION_BLOCKED"
+            if phase == "reconciliation"
+            else "STARTUP_BLOCKED"
+        )
+        report = {
+            "mode": CFG.mode,
+            "status": "RECOVERING" if recovering else blocked_status,
+            "phase": phase,
+            "attempt": attempt,
+            "error_type": type(exc).__name__,
+            "time_sync": time_sync,
+        }
+        if isinstance(exc, BingXAPIError):
+            report.update({
+                "endpoint": exc.path,
+                "method": exc.method,
+                "http_status": exc.status,
+                "business_code": exc.code,
+                "exchange_message": exc.exchange_message,
+            })
+            if exc.status in {401, 403}:
+                report["category"] = "authentication_or_permission"
+            elif exc.status in {418, 429} or exc.code == 100410:
+                report["category"] = "rate_limit"
+            else:
+                report["category"] = "exchange_error"
+        elif isinstance(exc, BingXError):
+            report["category"] = "connectivity"
+        else:
+            report["category"] = "reconciliation_or_configuration"
+        print(json.dumps(report), file=sys.stderr, flush=True)
+
+    def _startup(self):
         self.state.record_engine_health(
             "RECONCILING",
             exchange=getattr(self,"environment","PRODUCTION"),
             market_data="NOT_OBSERVED",
         )
-        # Bounded startup retry: never sleep forever. systemd must see a
-        # failed exit (Restart=always applies bounded restart backoff)
-        # instead of an apparently-healthy process that can never trade.
-        max_attempts = int(os.getenv("ONYX_STARTUP_MAX_ATTEMPTS", "5"))
-        last_exc = None
-        for attempt in range(1, max_attempts + 1):
+        # Only the read-only authentication probe is retried. Reconciliation can
+        # modify protective orders and must not be blindly repeated on failure.
+        for attempt in range(1, 4):
+            phase = "server_time"
+            time_sync = "unavailable"
             try:
-                self.reconcile()
+                self.client.sync_time()
+                time_sync = "ok"
+                phase = "account_balance"
+                self.client.account_balance(currency=self.currency)
                 break
-            except Exception as exc:
-                last_exc = exc
-                delay = min(60.0, 5.0 * (2 ** (attempt - 1)))
-                self.state.record_engine_health(
-                    "AUTHENTICATION_BLOCKED",
-                    exchange=getattr(self, "environment", "PRODUCTION"),
-                    market_data="UNAVAILABLE",
-                    error_type=type(exc).__name__,
+            except BingXError as exc:
+                if isinstance(exc, BingXAPIError):
+                    transient = (
+                        exc.code == 100410 or exc.status in {418, 429}
+                        or (exc.status is not None and 500 <= exc.status < 600)
+                    )
+                else:
+                    transient = True
+                self._report_startup_failure(
+                    exc, phase, attempt, recovering=transient, time_sync=time_sync,
                 )
-                print(json.dumps({
-                    "mode": CFG.mode,
-                    "status": "AUTHENTICATION_BLOCKED",
-                    "attempt": attempt,
-                    "max_attempts": max_attempts,
-                    "error_type": type(exc).__name__,
-                    "business_code": getattr(exc, "code", None),
-                    "detail": str(exc)[:300],
-                    "retry_in_seconds": delay if attempt < max_attempts else None,
-                }), file=sys.stderr, flush=True)
-                if attempt < max_attempts:
+                if not transient:
+                    return "blocked"
+                delay = 2 ** (attempt - 1)
+                rate_limited = False
+                if isinstance(exc, BingXAPIError):
+                    if exc.code == 100410:
+                        rate_limited = True
+                        delay = max(delay, exc.retry_after or 300)
+                    elif exc.status in {418, 429}:
+                        rate_limited = True
+                        delay = max(delay, exc.retry_after or 30)
+                if delay > 3600:
+                    return "blocked"
+                if attempt < 3 or rate_limited:
                     time.sleep(delay)
-        else:
-            raise RuntimeError(
-                "AUTHENTICATION_BLOCKED: startup reconciliation failed "
-                f"after {max_attempts} attempts: {type(last_exc).__name__}: {last_exc}"
-            ) from last_exc
+                if attempt == 3:
+                    return "transient"
+            except Exception as exc:
+                self._report_startup_failure(
+                    exc, phase, attempt, recovering=False, time_sync=time_sync,
+                )
+                return "blocked"
+        try:
+            self.reconcile()
+        except Exception as exc:
+            self._report_startup_failure(
+                exc, "reconciliation", 1, recovering=False, time_sync="previously_ok",
+            )
+            return "blocked"
+        return "ready"
+
+    def run_forever(self, interval=None):
+        interval = float(interval or CFG.scan_interval)
+        startup = self._startup()
+        if startup != "ready":
+            return 75 if startup == "transient" else 78
 
         stream_thread = threading.Thread(
             target=self._stream_loop,
@@ -1740,8 +1846,12 @@ class LiveTradingEngine:
                 time.sleep(interval)
                 continue
             try:
-                self.state.set_operating_status("RUNNING")
                 report = self.run_once()
+                if (
+                    "status" not in report
+                    and not self.state.operating_state().get("emergency_halt")
+                ):
+                    self.state.set_operating_status("RUNNING")
                 print(json.dumps(report, indent=2, default=str), flush=True)
             except Exception as exc:
                 self.state.set_emergency_halt(

@@ -191,6 +191,8 @@ class ServiceConfigurationTests(unittest.TestCase):
         self.assertNotIn("EnvironmentFile=", dashboard)
         self.assertIn("UnsetEnvironment=BINGX_API_KEY BINGX_API_SECRET", dashboard)
         self.assertIn("ExecStartPre=", engine)
+        self.assertIn("Restart=on-failure", engine)
+        self.assertIn("RestartPreventExitStatus=78", engine)
         self.assertIn("ExecStartPre=", dashboard)
         self.assertIn("Conflicts=onyx-quantx.service", engine)
         self.assertIn("Conflicts=onyx-dashboard.service", dashboard)
