@@ -1690,7 +1690,7 @@ class LiveTradingEngine:
             try:
                 self.reconcile()
                 break
-            except Exception as exc:  # noqa: BLE001 - classified below
+            except Exception as exc:
                 last_exc = exc
                 delay = min(60.0, 5.0 * (2 ** (attempt - 1)))
                 self.state.record_engine_health(
