@@ -123,6 +123,7 @@ class BingXAcceptanceTests(unittest.TestCase):
             self.bad_protection_quantity = bad_protection_quantity
             self.partial_fill = partial_fill
             self.entry_fetch_count = 0
+            self.entry_position_sides = []
 
         def set_margin_mode(self, symbol, mode):
             self.writes.append(("margin", symbol, mode))
@@ -130,9 +131,11 @@ class BingXAcceptanceTests(unittest.TestCase):
         def set_leverage(self, symbol, leverage, side):
             self.writes.append(("leverage", symbol, leverage, side))
 
-        def submit_market_order(self, symbol, side, quantity, client_order_id):
+        def submit_market_order(
+            self, symbol, side, quantity, client_order_id, *, position_side="BOTH",
+        ):
             del client_order_id
-            position_side = "LONG" if side == "BUY" else "SHORT"
+            self.entry_position_sides.append(position_side)
             position_id = f"position-{position_side.lower()}"
             order_id = f"entry-{position_side.lower()}"
             self.writes.append(("entry", position_side))
@@ -377,6 +380,7 @@ class BingXAcceptanceTests(unittest.TestCase):
             [write for write in gateway.writes if write[0] == "entry"],
             [("entry", "LONG"), ("entry", "SHORT")],
         )
+        self.assertEqual(gateway.entry_position_sides, ["LONG", "SHORT"])
         self.assertEqual(client.current_positions, [])
         self.assertEqual(client.orders, [])
         self.assertEqual(
