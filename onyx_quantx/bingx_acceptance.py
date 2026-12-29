@@ -150,6 +150,7 @@ def run_demo_acceptance(
     leverage=5,
     margin_mode="ISOLATED",
     timeout=60,
+    directions=("LONG", "SHORT"),
     _client=None,
     _gateway=None,
 ):
@@ -170,6 +171,9 @@ def run_demo_acceptance(
         raise ValueError("symbol must be a USDT-margined BingX contract")
     if not 5 <= timeout <= 600:
         raise ValueError("timeout must be between 5 and 600 seconds")
+    directions = tuple(str(direction).upper() for direction in directions)
+    if not directions or any(direction not in {"LONG", "SHORT"} for direction in directions):
+        raise ValueError("directions must contain LONG or SHORT")
 
     client = _client or BingXClient()
     gateway = _gateway or (
@@ -378,7 +382,7 @@ def run_demo_acceptance(
     realized_total = Decimal(0)
     lifecycle_failed = False
 
-    for direction in ("LONG", "SHORT"):
+    for direction in directions:
         position_side = direction
         side_steps = report.setdefault("side_lifecycles", {}).setdefault(
             direction, {}
@@ -631,7 +635,7 @@ def run_demo_acceptance(
     if not lifecycle_failed and all(
         f"{direction.lower()}_order" in steps
         and steps[f"{direction.lower()}_order"]["status"] == "PASS"
-        for direction in ("LONG", "SHORT")
+        for direction in directions
     ):
         try:
             _mark(steps, "fees_and_pnl", "PASS", {

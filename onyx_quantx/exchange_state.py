@@ -944,6 +944,48 @@ class ExchangeStateStore:
                 ),
             )
 
+    def latest_audit_event(self, event_type, symbol=None):
+        """Return the newest durable audit event, without exposing secrets."""
+        query = (
+            "SELECT event_id,event_type,symbol,details,occurred_at "
+            "FROM live_audit_events WHERE event_type=?"
+        )
+        parameters = [event_type]
+        if symbol is not None:
+            query += " AND symbol=?"
+            parameters.append(symbol)
+        query += " ORDER BY occurred_at DESC LIMIT 1"
+        with self._db() as db:
+            row = db.execute(query, parameters).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        try:
+            result["details"] = json.loads(result["details"])
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+        return result
+
+    def demo_lifecycle_verified(self):
+        """Fail closed unless a complete VST lifecycle was durably audited."""
+        event = self.latest_audit_event("DEMO_VST_LIFECYCLE_VERIFIED")
+        if not event or event.get("symbol") is None:
+            return False
+        details = event.get("details")
+        return (
+            isinstance(details, dict)
+            and details.get("verified") is True
+            and details.get("environment") == "DEMO_VST"
+            and details.get("trading_mode") == "DEMO"
+            and details.get("live_trading_enabled") is False
+            and details.get("bingx_demo_mode") is True
+            and details.get("entry_fill_verified") is True
+            and details.get("stop_loss_verified") is True
+            and details.get("take_profit_verified") is True
+            and details.get("flat_after_cleanup") is True
+            and details.get("reconciled") is True
+        )
+
     def request_operating_state(self, desired_state):
         if desired_state not in {"RUNNING", "STOPPED"}:
             raise ValueError("desired state must be RUNNING or STOPPED")

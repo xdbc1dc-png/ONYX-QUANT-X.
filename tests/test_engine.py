@@ -89,6 +89,7 @@ class EngineHealthTests(unittest.TestCase):
                 engine.state.operating_state.return_value = {
                     "desired_state": "RUNNING", "emergency_halt": 0,
                 }
+                engine.state.demo_lifecycle_verified.return_value = True
                 engine.state.live_snapshot.return_value = {
                     "account": {
                         "sampled_at": time.time(), "equity": "100", "available_margin": "100",
@@ -106,7 +107,6 @@ class EngineHealthTests(unittest.TestCase):
                     else Mock(return_value=execution)
                 )
                 stack.enter_context(patch("onyx_quantx.engine.CFG", config))
-                stack.enter_context(patch("onyx_quantx.engine.DEMO_ENTRY_VERIFIED", True))
                 stack.enter_context(patch("onyx_quantx.engine.ensemble", return_value=signal))
                 for name in (
                     "momentum", "mean_reversion", "breakout", "volatility_expansion",
