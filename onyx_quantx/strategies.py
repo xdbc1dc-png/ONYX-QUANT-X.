@@ -113,6 +113,138 @@ def orderbook_imbalance(book, levels=10, threshold=.15):
         return _flat("orderbook",f"balanced depth imbalance {imb:.3f}")
     except (TypeError,ValueError,IndexError): return _flat("orderbook","malformed order book")
 
+def _stop(atr):
+    """Blueprint stop distance: 1.5 x ATR(14). NaN-safe (returns 0 = no executable stop)."""
+    try:
+        value=float(atr)
+    except (TypeError,ValueError):
+        return 0
+    return 1.5*value if math.isfinite(value) and value>0 else 0
+
+def _nan(v):
+    try:
+        return not math.isfinite(float(v))
+    except (TypeError,ValueError):
+        return True
+
+def trend_following(df_by_tf):
+    """Blueprint Strategy 1: EMA20>EMA50>EMA200 + ADX>20 on 15m/1h, trigger on 1m/5m.
+    No strong opposing higher-timeframe trend. Score is heuristic, never a probability."""
+    required=("5m","15m","1h")
+    if any(k not in df_by_tf for k in required): return _flat("trend_following","missing 5m/15m/1h candles")
+    higher={}
+    for tf in ("15m","1h"):
+        x=enrich(df_by_tf[tf])
+        if len(x)<210: return _flat("trend_following",f"{tf} insufficient warm-up for EMA200")
+        a=x.iloc[-1]
+        if _nan(a.ema_20) or _nan(a.ema_50) or _nan(a.ema_200) or _nan(a.adx):
+            return _flat("trend_following",f"{tf} indicator unavailable",a.atr)
+        higher[tf]=a
+    if all(h.ema_20>h.ema_50>h.ema_200 and h.adx>20 for h in higher.values()):
+        side="buy"; reason="15m/1h EMA20>50>200, ADX>20 bullish"
+    elif all(h.ema_20<h.ema_50<h.ema_200 and h.adx>20 for h in higher.values()):
+        side="sell"; reason="15m/1h EMA20<50<200, ADX>20 bearish"
+    else:
+        return _flat("trend_following","higher timeframes disagree or ADX<=20",higher["15m"].atr)
+    # Entry trigger: 5m EMA alignment, else 1m EMA alignment.
+    trigger_atr=0
+    for tf in ("5m","1m"):
+        if tf not in df_by_tf: continue
+        x=enrich(df_by_tf[tf])
+        if len(x)<55: continue
+        a=x.iloc[-1]; trigger_atr=a.atr
+        if _nan(a.ema_fast) or _nan(a.ema_slow): continue
+        aligned=(a.ema_fast>a.ema_slow) if side=="buy" else (a.ema_fast<a.ema_slow)
+        if aligned:
+            return Signal("trend_following",side,.78,f"{reason}; {tf} EMA9/21 trigger",_stop(a.atr))
+    return _flat("trend_following","no 1m/5m entry trigger",trigger_atr)
+
+def ema_crossover(df):
+    """Blueprint Strategy 2: EMA9/21 cross with price vs EMA50 + volume confirmation.
+    A cross against the EMA50 trend itself is already rejected by the
+    price-vs-EMA50 confirmation (blueprint: 'insufficient if the higher-
+    timeframe trend strongly opposes it'); no extra strength filter."""
+    x=enrich(df)
+    if len(x)<55: return _flat("ema_crossover","insufficient warm-up")
+    a=x.iloc[-1]; b=x.iloc[-2]
+    cols=["ema_fast","ema_slow","ema_50","close","vol_ratio","atr"]
+    if any(_nan(a[c]) for c in cols) or any(_nan(b[c]) for c in ("ema_fast","ema_slow")):
+        return _flat("ema_crossover","indicator unavailable",a.atr)
+    crossed_up=b.ema_fast<=b.ema_slow and a.ema_fast>a.ema_slow
+    crossed_down=b.ema_fast>=b.ema_slow and a.ema_fast<a.ema_slow
+    if crossed_up and a.close>a.ema_50 and a.vol_ratio>1.0:
+        return Signal("ema_crossover","buy",.72,"EMA9 crossed above EMA21; price>EMA50; volume confirms",_stop(a.atr))
+    if crossed_down and a.close<a.ema_50 and a.vol_ratio>1.0:
+        return Signal("ema_crossover","sell",.72,"EMA9 crossed below EMA21; price<EMA50; volume confirms",_stop(a.atr))
+    return _flat("ema_crossover","no confirmed EMA crossover",a.atr)
+
+def rsi_momentum(df):
+    """Blueprint Strategy 3: RSI14 cross of 50 (not oversold/overbought extremes),
+    price vs EMA50, volume confirmation."""
+    x=enrich(df)
+    if len(x)<55: return _flat("rsi_momentum","insufficient warm-up")
+    a=x.iloc[-1]; b=x.iloc[-2]
+    if any(_nan(a[c]) for c in ("rsi","ema_50","close","vol_ratio","atr")) or _nan(b.rsi):
+        return _flat("rsi_momentum","indicator unavailable",a.atr)
+    if b.rsi<=50<a.rsi and a.rsi<70 and a.close>a.ema_50 and a.vol_ratio>1.0:
+        return Signal("rsi_momentum","buy",.70,"RSI crossed above 50 (<70); price>EMA50; volume confirms",_stop(a.atr))
+    if b.rsi>=50>a.rsi and a.rsi>30 and a.close<a.ema_50 and a.vol_ratio>1.0:
+        return Signal("rsi_momentum","sell",.70,"RSI crossed below 50 (>30); price<EMA50; volume confirms",_stop(a.atr))
+    return _flat("rsi_momentum","no RSI 50 cross with confirmation",a.atr)
+
+def macd_momentum(df):
+    """Blueprint Strategy 4: MACD(12,26,9) cross of signal line, histogram sign agrees."""
+    x=enrich(df)
+    if len(x)<60: return _flat("macd_momentum","insufficient warm-up")
+    a=x.iloc[-1]; b=x.iloc[-2]
+    if any(_nan(a[c]) for c in ("macd","macd_signal","macd_hist","atr")) or _nan(b.macd) or _nan(b.macd_signal):
+        return _flat("macd_momentum","indicator unavailable",a.atr)
+    if b.macd<=b.macd_signal and a.macd>a.macd_signal and a.macd_hist>0:
+        return Signal("macd_momentum","buy",.70,"MACD crossed above signal; histogram positive",_stop(a.atr))
+    if b.macd>=b.macd_signal and a.macd<a.macd_signal and a.macd_hist<0:
+        return Signal("macd_momentum","sell",.70,"MACD crossed below signal; histogram negative",_stop(a.atr))
+    return _flat("macd_momentum","no MACD signal cross",a.atr)
+
+def vwap_reversion(df):
+    """Blueprint Strategy 6: material deviation from VWAP, momentum weakening,
+    reclaim/loss confirmation. Requires cumulative volume (vol_ratio available)."""
+    x=enrich(df)
+    if len(x)<55: return _flat("vwap_reversion","insufficient warm-up")
+    a=x.iloc[-1]; b=x.iloc[-2]
+    if any(_nan(a[c]) for c in ("vwap","prev_vwap","close","atr")) or _nan(b.close):
+        return _flat("vwap_reversion","indicator unavailable",a.atr)
+    dev=(a.close-a.vwap)/a.vwap if a.vwap>0 else float("nan")
+    if _nan(dev): return _flat("vwap_reversion","indicator unavailable",a.atr)
+    # LONG: was materially below VWAP, now reclaims it (or prior close did) with improving momentum.
+    below_prev=(b.close-b.vwap)/b.vwap if b.vwap>0 else float("nan")
+    above_prev=(b.close-b.vwap)/b.vwap if b.vwap>0 else float("nan")
+    if dev<-0.002 and (a.close>=a.vwap or below_prev<-0.002) and a.ret_5>0:
+        # Require actual reclaim or a clear bounce off the deviation extreme.
+        if a.close>=a.vwap or (not _nan(a.prev_close) and a.close>a.prev_close and dev>-0.01):
+            return Signal("vwap_reversion","buy",.66,"below VWAP, selling momentum weakening, reclaim/bounce",_stop(a.atr))
+    if dev>0.002 and (a.close<=a.vwap or above_prev>0.002) and a.ret_5<0:
+        if a.close<=a.vwap or (not _nan(a.prev_close) and a.close<a.prev_close and dev<0.01):
+            return Signal("vwap_reversion","sell",.66,"above VWAP, buying momentum weakening, loss/rejection",_stop(a.atr))
+    return _flat("vwap_reversion","no qualified VWAP deviation/reclaim",a.atr)
+
+def support_resistance_retest(df):
+    """Blueprint Strategy 8: prior-high/low break, retest hold, confirmation candle.
+    Uses only completed bars: break at t-2, retest at t-1, confirm at t."""
+    x=enrich(df)
+    if len(x)<80: return _flat("support_resistance_retest","insufficient warm-up")
+    a=x.iloc[-1]; b=x.iloc[-2]; c=x.iloc[-3]
+    cols=["prior_high","prior_low","close","atr"]
+    if any(_nan(a[col]) for col in cols) or _nan(b.close) or _nan(c.close) or _nan(c.prior_high) or _nan(c.prior_low):
+        return _flat("support_resistance_retest","indicator unavailable",a.atr)
+    level_high=float(c.prior_high); level_low=float(c.prior_low)
+    # LONG: c closed above prior resistance, b retested (low near level, close held above), a confirms up.
+    if c.close>level_high and b.low>=level_high*0.998 and b.close>=level_high and a.close>b.close and a.close>level_high:
+        return Signal("support_resistance_retest","buy",.74,"resistance broken, retest held as support, bullish confirmation",_stop(a.atr))
+    # SHORT: c closed below prior support, b retested (high near level, close held below), a confirms down.
+    if c.close<level_low and b.high<=level_low*1.002 and b.close<=level_low and a.close<b.close and a.close<level_low:
+        return Signal("support_resistance_retest","sell",.74,"support broken, retest held as resistance, bearish confirmation",_stop(a.atr))
+    return _flat("support_resistance_retest","no confirmed break-retest-hold",a.atr)
+
 def arbitrage_diagnostic(buy_ask, sell_bid, buy_fee, sell_fee, buy_slippage, sell_slippage,
                          buy_fx=1.0, sell_fx=1.0, min_edge_bps=5.0):
     """Spot cross-venue diagnostic only; cannot prove atomic/hedged execution."""
@@ -143,8 +275,13 @@ def ensemble(parts, min_agreement=2, threshold=.20):
         raise ValueError("threshold must be finite and in [0,1]")
 
     correlated_trend = {
-        "momentum", "breakout", "volatility_expansion", "multi_timeframe"
+        "momentum", "breakout", "volatility_expansion", "multi_timeframe",
+        "trend_following", "ema_crossover", "macd_momentum",
+        "support_resistance_retest",
     }
+    # mean_reversion, vwap_reversion (counter-trend family), rsi_momentum and
+    # orderbook each vote independently; trend family votes average internally
+    # so correlated trend signals cannot outvote independent confirmations.
     groups = {}
     signal_groups = {}
     for name, signal in parts.items():

@@ -27,12 +27,18 @@ from .paper import PaperBroker
 from .risk import FuturesRiskLimits, size_futures_order, validate_futures_order
 from .strategies import (
     breakout,
+    ema_crossover,
     ensemble,
+    macd_momentum,
     mean_reversion,
     momentum,
     multi_timeframe,
     orderbook_imbalance,
+    rsi_momentum,
+    support_resistance_retest,
+    trend_following,
     volatility_expansion,
+    vwap_reversion,
 )
 
 TIMEFRAMES = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
@@ -224,7 +230,18 @@ class PaperTradingEngine:
                         "5m": frames["5m"],
                         "15m": frames["15m"],
                         "1h": frames["1h"]
-                    })
+                    }),
+                    "trend_following": trend_following({
+                        "1m": frames["1m"],
+                        "5m": frames["5m"],
+                        "15m": frames["15m"],
+                        "1h": frames["1h"],
+                    }),
+                    "ema_crossover": ema_crossover(frames["1m"]),
+                    "rsi_momentum": rsi_momentum(frames["1m"]),
+                    "macd_momentum": macd_momentum(frames["1m"]),
+                    "vwap_reversion": vwap_reversion(frames["1m"]),
+                    "support_resistance_retest": support_resistance_retest(frames["1m"]),
                 }
                 signal = ensemble(parts)
                 execution = {
@@ -1118,6 +1135,17 @@ class LiveTradingEngine:
                         "15m": frames["15m"],
                         "1h": frames["1h"],
                     }),
+                    "trend_following": trend_following({
+                        "1m": frames["1m"],
+                        "5m": frames["5m"],
+                        "15m": frames["15m"],
+                        "1h": frames["1h"],
+                    }),
+                    "ema_crossover": ema_crossover(frames["1m"]),
+                    "rsi_momentum": rsi_momentum(frames["1m"]),
+                    "macd_momentum": macd_momentum(frames["1m"]),
+                    "vwap_reversion": vwap_reversion(frames["1m"]),
+                    "support_resistance_retest": support_resistance_retest(frames["1m"]),
                 }
                 signal = ensemble(parts)
                 execution = {"opened": False, "reason": "No qualifying live signal"}
