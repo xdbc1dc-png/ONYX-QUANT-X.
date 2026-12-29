@@ -13,8 +13,9 @@ WorkingDirectory=/opt/onyx-quantx/current
 EnvironmentFile=-/etc/onyx-quantx/credentials.env
 ExecStartPre=/opt/onyx-quantx/current/deploy/engine-preflight.sh
 ExecStart=/usr/bin/env TRADING_MODE=PAPER LIVE_TRADING_ENABLED=false DEMO_TRADING_ENABLED=false BINGX_DEMO_MODE=false ONYX_REQUIRE_EXISTING_DB=true ONYX_DB_PATH=/var/lib/onyx-quantx/active/onyx.db PAPER_DB_PATH=/var/lib/onyx-quantx/active/onyx.db /opt/onyx-quantx/current/.venv/bin/python -m onyx_quantx --service
-Restart=always
-RestartSec=5
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=78
 UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
